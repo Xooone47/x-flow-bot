@@ -1,0 +1,9 @@
+CREATE TABLE IF NOT EXISTS messages (
+ seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, sourceId TEXT NOT NULL, sourceName TEXT NOT NULL,
+ identity TEXT NOT NULL, revision INTEGER NOT NULL, createdAt TEXT NOT NULL, sortTime TEXT NOT NULL,
+ entry TEXT NOT NULL, searchable TEXT NOT NULL, favorite INTEGER DEFAULT 0,
+ pending INTEGER DEFAULT 0, ignored INTEGER DEFAULT 0, UNIQUE(sourceId, identity)
+);
+CREATE INDEX IF NOT EXISTS timeline ON messages(sortTime DESC,seq DESC);
+CREATE TABLE IF NOT EXISTS cursors (sourceId TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS activity (kind TEXT, messageId TEXT, time TEXT);

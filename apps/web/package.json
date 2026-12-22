@@ -1,0 +1,5 @@
+{
+  "name": "@xflow/web",
+  "private": true,
+  "type": "module"
+}

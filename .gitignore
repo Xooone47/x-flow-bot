@@ -1,0 +1,12 @@
+node_modules
+.pnpm-store
+data/
+dist/
+.superpowers/
+test-results/
+playwright-report/
+.env*
+.agent-reach/
+.DS_Store
+*.log
+.env

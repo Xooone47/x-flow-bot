@@ -1,0 +1,132 @@
+export interface Entry {
+  title: string
+  url?: string
+  content?: string
+  author?: string
+  publishedAt?: string
+  tags?: string[]
+  externalId?: string
+  kind?: 'summary' | 'full' | 'excerpt'
+  metadata?: Record<string, unknown>
+}
+export interface Message extends Entry {
+  id: string
+  sourceId: string
+  sourceName: string
+  revision: number
+  createdAt: string
+  content: string
+  tags: string[]
+  topics: string[]
+  favorite: boolean
+  pending: boolean
+  ignored: boolean
+  hasResearch?: boolean
+}
+export type Topic = { id: string; name: string; keywords: string[] }
+export type Config<T> = { items: T[]; revision: string; error?: string }
+export type Page = { items: Message[]; next?: string; snapshot: number; newCount: number }
+export interface Source {
+  id: string
+  name: string
+  type: 'rss' | 'html' | 'hithink'
+  url?: string
+  enabled: boolean
+  interval: number
+  selectors?: { item: string; title: string; link: string; time?: string; content?: string }
+  channel?: string
+  confirmed?: boolean
+}
+export interface SourceStatus extends Source {
+  lastSuccess?: string
+  nextRun?: string
+  error?: string
+  added?: number
+  gap?: string
+  configured?: boolean
+  capabilities?: {
+    preview: boolean
+    refresh: boolean
+    schedule: boolean
+    incremental: boolean
+    detail: boolean
+    search: boolean
+    readUrl: boolean
+  }
+}
+export type SourcesConfig = Config<SourceStatus> & {
+  hithink: { used: number; limit: number; blockedUntil?: string; daily: boolean }
+}
+export type Settings = {
+  enabled: boolean
+  accepted: boolean
+  dailyLimit: number
+  used: number
+  paused?: string
+  dataDir: string
+}
+export type Tools = { codex: boolean; auth: string; web: boolean; github: boolean }
+export interface JobInput {
+  action: 'search' | 'verify' | 'expand' | 'research'
+  messageId?: string
+  revision?: number
+  question?: string
+  online?: boolean
+  materialIds?: string[]
+  parentId?: string
+  regenerate?: boolean
+}
+export type Evidence = {
+  title: string
+  url: string
+  excerpt: string
+  type: string
+  publishedAt?: string
+  checkedAt?: string
+}
+export type Claim = { text: string; verdict: string; reason: string; references: string[] }
+export type Expansion = {
+  background: string
+  timeline: string
+  actors: string
+  support: string
+  opposition: string
+  questions: string
+  angles: { text: string; limits: string; references: string[] }[]
+}
+export type Result = {
+  summary: string
+  claims?: Claim[]
+  sources: Evidence[]
+  angles?: string[]
+  expansion?: Expansion
+  markdown?: string
+  entries?: Entry[]
+}
+export interface Job extends JobInput {
+  original?: { title: string; excerpt: string; url?: string; publishedAt?: string; capturedAt: string }
+  usage?: Record<string, number>
+  id: string
+  status: 'queued' | 'running' | 'success' | 'failed' | 'cancelled' | 'interrupted'
+  createdAt: string
+  startedAt?: string
+  finishedAt?: string
+  step?: string
+  error?: string
+  result?: Result
+  artifactId?: string
+}
+export type Artifact = {
+  id: string
+  jobId: string
+  messageId: string
+  createdAt: string
+  path: string
+  markdown: string
+  missing?: boolean
+  changed?: boolean
+  revision: number
+  version: number
+  hash: string
+}
+export type Notice = { type: 'messages' | 'sources' | 'jobs'; id?: string }
