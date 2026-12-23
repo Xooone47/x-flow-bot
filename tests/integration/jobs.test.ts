@@ -32,8 +32,6 @@ const first: Message = {
   tags: ['标签'],
   topics: [],
   favorite: false,
-  pending: false,
-  ignored: false,
   createdAt: new Date().toISOString(),
 }
 let db: DatabaseSync, dir: string, app: FastifyInstance

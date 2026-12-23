@@ -16,7 +16,6 @@ import {
   Rss,
   Search,
   Settings2,
-  Telescope,
   X,
 } from 'lucide-react'
 import { load, connect, select, show, useReader, type Action } from './store'
@@ -31,7 +30,6 @@ const states = [
   { id: undefined, name: '全部消息', Icon: Inbox },
   { id: 'priority', name: '本地重点', Icon: Flame },
   { id: 'favorite', name: '收藏', Icon: Bookmark },
-  { id: 'pending', name: '待研究', Icon: Telescope },
 ] as const
 const actions = { verify: '验证', expand: '拓展', research: '研究' }
 function Navigation() {

@@ -256,7 +256,14 @@ export class Queue {
       })
       if (signal.aborted) return
       job.usage = run.usage
-      job.result = evaluate(job.action, input, run.output, job.online ? run.visitedUrls : [], now())
+      job.result = evaluate(
+        job.action,
+        input,
+        run.output,
+        job.online ? run.visitedUrls : [],
+        now(),
+        run.linkFailures,
+      )
       if (job.action === 'research') {
         const message = input.message!
         const report = this.reports.create(

@@ -37,7 +37,7 @@ export const api = {
   hithinkDetail: (id: string) => request<Message>('/messages/' + id + '/hithink-detail', 'POST'),
   capture: (entry: Entry) => request<Message>('/messages', 'POST', entry),
   preview: (url: string) => request<Entry>('/links/preview', 'POST', { url }),
-  state: (id: string, patch: Partial<Pick<Message, 'favorite' | 'pending' | 'ignored'>>) =>
+  state: (id: string, patch: Pick<Message, 'favorite'>) =>
     request<Message>('/messages/' + id + '/state', 'PATCH', patch),
   topics: () => request<Config<Topic>>('/topics'),
   saveTopics: (config: Config<Topic>) => request<Config<Topic>>('/topics', 'PUT', config),

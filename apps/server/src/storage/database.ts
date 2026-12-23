@@ -10,13 +10,12 @@ export function openStorage(dir: string, notify: Context['notify'], parseSource:
   mkdirSync(dir, { recursive: true, mode: 0o700 })
   const db = new DatabaseSync(join(dir, 'x-flow.db'))
   db.exec('PRAGMA busy_timeout=3000; PRAGMA journal_mode=WAL;')
-  if (Number(db.prepare('PRAGMA user_version').get()!.user_version) < 1) {
+  const version = Number(db.prepare('PRAGMA user_version').get()!.user_version)
+  const migrations = ['001-messages.sql', '002-favorites.sql']
+  for (let i = version; i < migrations.length; i++) {
     try {
-      db.exec(
-        'BEGIN;' +
-          readFileSync(new URL('./001-messages.sql', import.meta.url), 'utf8') +
-          'PRAGMA user_version=1; COMMIT;',
-      )
+      const sql = readFileSync(new URL(migrations[i], import.meta.url), 'utf8')
+      db.exec(`BEGIN IMMEDIATE; ${sql} PRAGMA user_version=${i + 1}; COMMIT;`)
     } catch (e) {
       db.close()
       throw e

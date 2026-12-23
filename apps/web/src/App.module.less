@@ -549,12 +549,6 @@
   z-index: 3;
   height: 60px;
   padding: 0 18px;
-  .controls button {
-    flex-direction: column;
-    gap: 2px;
-    padding: 4px;
-    min-width: 44px;
-  }
 }
 .text {
   white-space: pre-wrap;
@@ -586,15 +580,6 @@
     padding-left: 20px;
   }
 }
-@container (max-width: 590px) {
-  .actions .controls {
-    flex-basis: 100%;
-    justify-content: space-between;
-    button {
-      padding-inline: 4px;
-    }
-  }
-}
 @container (max-width:430px) {
   .card:has(.priority) {
     padding-inline: 10px;
@@ -605,13 +590,9 @@
   .actions > .link {
     padding-left: 0;
   }
-  .controls {
-    gap: 0;
-    button {
-      flex-direction: column;
-      gap: 2px;
-      flex: 1;
-    }
+  .actions > button,
+  .controls button {
+    padding-inline: 4px;
   }
   .excerpt {
     font-size: 14px;
@@ -706,17 +687,5 @@
   }
   .welcome p {
     padding: 0 8px;
-  }
-}
-@media (max-width: 380px) {
-  .detailTop {
-    flex-wrap: wrap;
-    height: auto;
-    gap: 0;
-    padding-bottom: 6px;
-    .controls {
-      width: 100%;
-      justify-content: space-around;
-    }
   }
 }

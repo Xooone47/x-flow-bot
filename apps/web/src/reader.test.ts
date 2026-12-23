@@ -41,7 +41,7 @@ describe('阅读工作台', () => {
       queryString(
         {
           q: '000001 +80%',
-          state: 'pending',
+          state: 'favorite',
           sourceId: 'rss',
           from: '2025-05-01',
           to: '2025-05-01',
@@ -51,7 +51,7 @@ describe('阅读工作台', () => {
     )
     expect(Object.fromEntries(query)).toEqual({
       q: '000001 +80%',
-      state: 'pending',
+      state: 'favorite',
       sourceId: 'rss',
       cursor: 'a+/=',
       from: new Date(2025, 4, 1).toISOString(),

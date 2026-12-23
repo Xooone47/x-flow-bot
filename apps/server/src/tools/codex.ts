@@ -132,25 +132,33 @@ export async function verifiedLinks(
   items: { url: string; excerpt: string }[],
   signal: AbortSignal,
   read = preview,
+  failures = new Map<string, string>(),
 ) {
   const normalize = (v: string) => v.replace(/\s+/g, '')
-  const urls = [...new Set(items.map((s) => s?.url))].slice(0, 6)
+  const urls = [...new Set(items.map((s) => s?.url))]
   const checks = await Promise.all(
-    urls.map(async (url) => {
+    urls.map(async (url, index) => {
+      const reject = (reason: string) => {
+        failures.set(url, reason)
+        return false
+      }
       if (signal.aborted) return false
+      if (index >= 6) return reject('超出 6 个网址的核对上限')
       try {
-        const u = new URL(url)
-        if (u.protocol !== 'https:' || u.port || u.search || u.href.length > 500) return false
+        const u = URL.parse(url)
+        if (!u || u.protocol !== 'https:' || u.port || u.search || u.href.length > 500)
+          return reject('网址不符合核对条件')
         const page = await read(url)
         const text = normalize(page.content || '')
-        return (
-          page.kind === 'full' &&
-          items
-            .filter((s) => s.url === url)
-            .every((s) => normalize(s.excerpt).length >= 6 && text.includes(normalize(s.excerpt)))
-        )
+        if (page.kind !== 'full' || !text) return reject('未取得正文')
+        for (const item of items.filter((s) => s.url === url)) {
+          const excerpt = normalize(item.excerpt)
+          if (excerpt.length < 6) return reject('摘录过短')
+          if (!text.includes(excerpt)) return reject('摘录与正文不符')
+        }
+        return true
       } catch {
-        return false
+        return reject('网页读取失败')
       }
     }),
   )
@@ -215,7 +223,9 @@ export const runCodex: Runner = async ({ prompt, online, schema, signal, progres
     })
     if (online && Array.isArray(result.output?.sources)) {
       progress('核对来源链接与原文摘录')
-      result.visitedUrls = await verifiedLinks(result.output.sources, signal)
+      const linkFailures = new Map<string, string>()
+      result.visitedUrls = await verifiedLinks(result.output.sources, signal, preview, linkFailures)
+      return { ...result, linkFailures }
     }
     return result
   } finally {

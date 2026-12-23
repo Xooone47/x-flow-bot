@@ -460,39 +460,6 @@ function ToolsPanel() {
   if (prefs.error || tools.error) return <ErrorNote error={prefs.error || tools.error} />
   return prefs.data && tools.data ? <ToolSettings config={prefs.data} tools={tools.data} /> : <Spin />
 }
-function Ignored() {
-  const [cursor, setCursor] = useState('')
-  const page = useResource(() => api.feed('state=ignored&cursor=' + encodeURIComponent(cursor)), cursor)
-  const { busy, error, run } = useAction()
-  return (
-    <div className={s.stack}>
-      <h3>已忽略的消息</h3>
-      <ErrorNote error={error || page.error} />
-      {page.data?.items.length === 0 && <small>没有忽略的消息</small>}
-      {page.data?.items.map((item) => (
-        <div className={s.row} key={item.id}>
-          <div className={s.grow}>{item.title}</div>
-          <Button
-            disabled={busy}
-            onClick={() =>
-              run(async () => {
-                await api.state(item.id, { ignored: false })
-                page.reload()
-                await load()
-              })
-            }
-          >
-            恢复
-          </Button>
-        </div>
-      ))}
-      <div className={s.wrap}>
-        {cursor && <Button onClick={() => setCursor('')}>返回首页</Button>}
-        {page.data?.next && <Button onClick={() => setCursor(page.data!.next!)}>下一页</Button>}
-      </div>
-    </div>
-  )
-}
 function Recovery() {
   const files = useResource(api.artifacts)
   const { busy, error, run } = useAction()
@@ -537,7 +504,6 @@ const tabs = {
   sources: '消息源',
   topics: '主题',
   tools: '工具与 AI',
-  ignored: '已忽略',
   recovery: '报告恢复',
 }
 export function Settings() {
@@ -562,7 +528,6 @@ export function Settings() {
         {current === 'sources' && (sources ? <Sources config={sources} /> : <Spin />)}
         {current === 'topics' && (topics ? <Topics config={topics} /> : <Spin />)}
         {current === 'tools' && <ToolsPanel />}
-        {current === 'ignored' && <Ignored />}
         {current === 'recovery' && <Recovery />}
       </div>
     </Drawer>

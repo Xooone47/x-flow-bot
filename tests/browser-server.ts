@@ -4,6 +4,13 @@ import { join } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
 import { buildApp } from '../apps/server/src/app'
 const dir = mkdtempSync(join(tmpdir(), 'xf-e2e-'))
+const missing = {
+  title: '未核实的网页',
+  url: 'https://example.org/missing',
+  excerpt: '不可验证的外部摘录',
+  type: '原始材料',
+  publishedAt: '',
+}
 const app = buildApp({
   dir,
   port: 4311,
@@ -19,13 +26,13 @@ const app = buildApp({
             {
               text: '成本降低',
               reason: '没有一手资料',
-              references: [],
+              references: [missing.url],
               conditions: '',
               missing: '',
-              verdict: '无法确认',
+              verdict: '有证据支持',
             },
           ],
-          sources: [],
+          sources: [missing],
         },
         visitedUrls: [],
       }
@@ -38,21 +45,22 @@ const app = buildApp({
           support: '支持',
           opposition: '质疑',
           questions: '待查',
-          angles: [{ text: '硬件成本', limits: '缺少测试条件', references: [] }],
-          sources: [],
+          angles: [{ text: '硬件成本', limits: '缺少测试条件', references: ['https://example.org/missing'] }],
+          sources: [missing],
         },
         visitedUrls: [],
+        linkFailures: new Map([['https://example.org/missing', '网页读取失败']]),
       }
     return {
       output: {
         summary: '独立结论',
-        facts: '事实',
+        facts: '报告中的事实【来源1】',
         statements: '当事人',
         judgments: '判断',
         inference: '推断',
         counterexamples: '反例',
         limitations: '局限',
-        sources: [],
+        sources: [missing],
       },
       visitedUrls: [],
     }

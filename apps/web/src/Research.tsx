@@ -65,7 +65,7 @@ function JobView({
         <Duration job={job} />
         {job.revision && ' · 材料 v' + job.revision}
       </small>
-      {job.step && <small>{job.step}</small>}
+      {job.step && job.status !== 'success' && <small>{job.step}</small>}
       {job.usage && (
         <small>
           {Object.entries(job.usage)
@@ -89,6 +89,7 @@ function JobView({
       <ErrorNote error={job.error} />
       {result && (
         <>
+          {result.warning && <Alert type="warning" showIcon message={result.warning} />}
           {!result.claims && <div className={s.text}>{result.summary}</div>}
           {result.claims?.map((claim, index) => (
             <section className={s.quote} key={index}>

@@ -55,6 +55,42 @@ test('opening an URL alone is insufficient evidence, all excerpts need to match'
     ),
   ).toEqual([])
 })
+test('来源核对区分网络异常、缺正文、摘录不符和网址限制，不暴露异常原文', async () => {
+  const links = ['network', 'summary', 'mismatch', 'ok', '?query=1'].map((suffix) => ({
+    url: 'https://example.org/' + suffix,
+    excerpt: '需要核对的引用',
+  }))
+  const read = vi.fn(async (url: string) => {
+    if (url.endsWith('network')) throw Error('private error')
+    return {
+      title: '来源',
+      content: url.endsWith('mismatch') ? '其他内容' : links[0].excerpt,
+      kind: url.endsWith('summary') ? ('summary' as const) : ('full' as const),
+    }
+  })
+  const failures = new Map<string, string>()
+  expect(await verifiedLinks(links, new AbortController().signal, read, failures)).toEqual([links[3].url])
+  expect(read).toHaveBeenCalledTimes(4)
+  expect(links.map((link) => failures.get(link.url))).toEqual([
+    '网页读取失败',
+    '未取得正文',
+    '摘录与正文不符',
+    undefined,
+    '网址不符合核对条件',
+  ])
+})
+test('仍只核对前六个不同网址，超限来源不能通过', async () => {
+  const links = Array.from({ length: 7 }, (_, i) => ({
+    url: 'https://example.org/' + i,
+    excerpt: '完整的测试文本',
+  }))
+  const read = vi.fn(async () => ({ kind: 'full' as const, content: links[0].excerpt, title: '网页' }))
+  const failures = new Map<string, string>()
+  const urls = await verifiedLinks([links[0], ...links], new AbortController().signal, read, failures)
+  expect(read).toHaveBeenCalledTimes(6)
+  expect(urls).toEqual(links.slice(0, 6).map((item) => item.url))
+  expect(failures.get(links[6].url)).toContain('上限')
+})
 test('sanitized events, no remote paths for disabled search or inherited keys', () => {
   const args = argumentsFor(false, 'schema.json')
   expect(args).toContain('read-only')

@@ -1,5 +1,7 @@
 import { afterEach, expect, test } from 'vitest'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { DatabaseSync } from 'node:sqlite'
+import { ingestion } from '../../apps/server/src/messages/ingest'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openStorage } from '../../apps/server/src/storage/database'
@@ -15,6 +17,31 @@ let ctx: ReturnType<typeof openStorage>
 afterEach(() => {
   ctx?.db.close()
   rmSync(dir, { recursive: true, force: true })
+})
+test('旧库的待研究一次性并入收藏，恢复忽略项，跨栏目快讯保留在可见记录上', () => {
+  const db = new DatabaseSync(join(dir, 'x-flow.db'))
+  db.exec(readFileSync('apps/server/src/storage/001-messages.sql', 'utf8'))
+  db.exec('PRAGMA user_version=1')
+  const { ingest } = ingestion(db, () => {})
+  const flash = { title: '快讯', externalId: '123', metadata: { provider: 'hithink' } }
+  const { ids } = ingest('us', '美股', [
+    { title: '已收藏' }, { title: '待研究' }, { title: '两者都有' }, { title: '忽略' }, flash,
+  ])
+  ingest('hk', '港股', [flash])
+  db.exec(`UPDATE messages SET favorite=seq IN (1,3), pending=seq IN (2,3,6), ignored=seq IN (2,4)`)
+  db.close()
+  ctx = open()
+  expect(ctx.list({}).items).toHaveLength(5)
+  expect(ctx.list({ state: 'favorite' }).items.map((m) => m.id).sort()).toEqual(
+    [ids[0], ids[1], ids[2], ids[4]].sort(),
+  )
+  expect(ctx.message(ids[1])).not.toHaveProperty('pending')
+  expect(ctx.message(ids[3])).not.toHaveProperty('ignored')
+  expect(ctx.db.prepare('SELECT count(*) n FROM activity').get()?.n).toBe(0)
+  ctx.state(ids[1], { favorite: false })
+  ctx.db.close()
+  ctx = open()
+  expect(ctx.message(ids[1]).favorite).toBe(false)
 })
 test('preserves valid config, rejects stale revisions and invalid disk changes', () => {
   ctx = open()

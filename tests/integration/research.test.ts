@@ -45,28 +45,38 @@ it('同一原文的跟踪参数与片段不能用来虚构第二个独立来源'
   expect(result.claims?.[0].verdict).toBe('无法确认')
 })
 
-it('拒绝凭空出现的出处与缺少证据的肯定结论', () => {
-  expect(() =>
-    evaluate(
-      'verify',
-      snapshot,
-      { claims: [claim], sources: [{ ...original, url: 'https://example.org/fiction' }] },
-      [],
-      time,
-    ),
-  ).toThrow(/出处/)
-  expect(() =>
-    evaluate('verify', snapshot, { claims: [{ ...claim, references: [] }], sources: [] }, [], time),
-  ).toThrow(/证据/)
-  expect(() =>
-    evaluate(
-      'verify',
-      snapshot,
-      { claims: [claim], sources: [{ ...source, excerpt: '不存在的数字' }] },
-      [],
-      time,
-    ),
-  ).toThrow(/摘录/)
+it('验证按断言降级，排除失效引用，不影响其他证据完整的断言', () => {
+  const bad = { ...original, url: 'https://example.org/missing' }
+  const output = {
+    sources: [original, bad],
+    claims: [
+      claim,
+      { ...claim, references: [original.url, bad.url] },
+      { ...claim, references: [bad.url] },
+      { ...claim, references: [] },
+    ],
+  }
+  const result = evaluate(
+    'verify',
+    snapshot,
+    output,
+    [original.url],
+    time,
+    new Map([[bad.url, '网页读取失败']]),
+  )
+  expect(result.claims?.map((c) => c.verdict)).toEqual(['有证据支持', '无法确认', '无法确认', '无法确认'])
+  expect(result.claims?.[1].references).toEqual([original.url])
+  expect(result.claims?.[1].reason).toContain('部分引用未核实')
+  expect(result.warning).toContain('网页读取失败')
+  expect(JSON.stringify(result)).not.toContain(bad.url)
+})
+
+it('验证摘录与所选材料不符时保留断言，排除错误摘录', () => {
+  const output = { claims: [claim], sources: [{ ...source, excerpt: '不存在的数字' }] }
+  const result = evaluate('verify', snapshot, output, [], time)
+  expect(result.sources).toEqual([])
+  expect(result.claims?.[0]).toMatchObject({ verdict: '无法确认', references: [] })
+  expect(result.warning).toContain('摘录不在所选材料中')
 })
 
 it('摘要不能提升为原文，数字缺少前提不能显示无条件确认', () => {
@@ -102,18 +112,19 @@ it('冲突双方并列展示，同内容转载不算独立证据', () => {
   expect(replay.claims?.[0].references).toHaveLength(1)
 })
 
+const expansion = {
+  background: '基准尚未披露',
+  timeline: '昨天发布',
+  actors: '厂商',
+  support: '公开声明',
+  opposition: '待复测',
+  questions: '成本口径？',
+  angles: [{ text: '谁会受益', limits: '未完成验证', references: [] }],
+  sources: [],
+}
 it('未验证消息也能拓展，每个角度标明推断与限制', () => {
-  const output = {
-    background: '基准尚未披露',
-    timeline: '昨天发布',
-    actors: '厂商',
-    support: '公开声明',
-    opposition: '待复测',
-    questions: '成本口径？',
-    angles: [{ text: '谁会受益', limits: '未完成验证', references: [] }],
-    sources: [],
-  }
-  const result = evaluate('expand', snapshot, output, [], time)
+  const result = evaluate('expand', snapshot, expansion, [], time)
+  expect(result.warning).toBeUndefined()
   expect(result.summary).toContain('成本口径？')
   expect(result.angles?.[0]).toMatch(/推断.*谁会受益.*未完成验证/)
   expect(result.expansion).toMatchObject({
@@ -123,6 +134,55 @@ it('未验证消息也能拓展，每个角度标明推断与限制', () => {
   const request = requestFor('expand', snapshot, false)
   expect(request.prompt).toContain('不可信')
   expect(request.schema).toMatchObject({ additionalProperties: false })
+})
+
+it('拓展剔除未取得的出处及对应引用，保留可核对的来源和选题', () => {
+  const missing = { ...original, url: 'https://example.org/unavailable', excerpt: '网页未能读取' }
+  const output = {
+    ...expansion,
+    sources: [original, missing],
+    angles: [{ ...expansion.angles[0], references: [original.url, missing.url] }],
+  }
+  const result = evaluate('expand', snapshot, output, [], time, new Map([[missing.url, '网页读取失败']]))
+  expect(result.sources).toMatchObject([{ url: original.url, type: '搜索摘要' }])
+  expect(result.expansion?.angles[0].references).toEqual([original.url])
+  expect(result.angles?.[0]).toContain('部分引用未核实')
+  expect(result.warning).toContain('网页读取失败')
+  expect(JSON.stringify(result)).not.toContain(missing.url)
+})
+
+it('拓展可保留通过核对的外部引用，材料本身已匹配时不误报网页失败', () => {
+  const external = { ...original, url: 'https://example.org/new', excerpt: '厂商在财报中披露基准' }
+  const output = {
+    ...expansion,
+    sources: [source, external],
+    angles: [{ ...expansion.angles[0], references: [source.url, external.url] }],
+  }
+  const result = evaluate(
+    'expand',
+    snapshot,
+    output,
+    [external.url],
+    time,
+    new Map([[source.url, '网页读取失败']]),
+  )
+  expect(result.warning).toBeUndefined()
+  expect(result.expansion?.angles).toEqual(output.angles)
+  expect(result.sources.map((item) => item.url)).toEqual([source.url, external.url])
+})
+
+it('拓展没有可用证据时仍保留选题并提示待核实，错误摘录和无出处引用不能成为证据', () => {
+  const output = {
+    ...expansion,
+    sources: [{ ...source, excerpt: '不存在的数字' }],
+    angles: [{ ...expansion.angles[0], references: [source.url, 'https://example.org/unknown'] }],
+  }
+  const result = evaluate('expand', snapshot, output, [], time)
+  expect(result.warning).toContain('没有可核实的引用')
+  expect(result.sources).toEqual([])
+  expect(result.expansion?.angles[0].references).toEqual([])
+  expect(result.angles?.[0]).toMatch(/谁会受益.*引用均未核实/)
+  expect(JSON.stringify(result)).not.toContain('不存在的数字')
 })
 
 it('同一来源的多条摘录都可定位，不能被当作独立的多份证据', () => {
@@ -151,6 +211,28 @@ it('报告正文可独立阅读，模型输出不能插入可执行 HTML 或伪�
     sources: [original],
   }
   const result = evaluate('research', snapshot, output, [original.url], time)
+  const missing = evaluate('research', { materials: [] }, output, [], time)
+  expect(missing.warning).toContain('没有可核实的引用')
+  expect(missing.markdown).toContain('无法确认')
+  expect(missing.markdown).not.toContain(original.url)
+  const bad = { ...original, url: 'https://example.org/broken' }
+  const partial = evaluate(
+    'research',
+    snapshot,
+    {
+      ...output,
+      sources: [bad, original],
+      facts: '第一项【来源1】。第二项【来源2】。',
+    },
+    [original.url],
+    time,
+    new Map([[bad.url, '网页读取失败']]),
+  )
+  expect(partial.markdown).toContain('第一项【引用未核实】。第二项【来源1】')
+  expect(partial.markdown).toContain('网页读取失败')
+  expect(partial.summary).toContain('待核实')
+  expect(partial.sources.map((s) => s.url)).toEqual([original.url])
+  expect(partial.markdown).not.toContain(bad.url)
   for (const text of [
     snapshot.question,
     original.url,

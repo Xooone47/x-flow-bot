@@ -15,7 +15,7 @@ export type Filters = {
   q?: string
   topic?: string
   sourceId?: string
-  state?: 'favorite' | 'pending' | 'ignored' | 'priority'
+  state?: 'favorite' | 'priority'
   from?: string
   to?: string
 }

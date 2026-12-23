@@ -64,7 +64,7 @@ const instructions = {
     '逐条核验消息断言。conditions 写出适用前提，missing 列出缺失信息，无则留空。找不到原文时标为无法确认。并列冲突证据。',
   expand: '提供背景、时间线、关联主体、支持与反对观点、待查问题；逐个列出推断性的写作角度与证据限制。',
   research:
-    '回答研究问题。分别给出结论、事实与证据（以来源标题标识）、当事人说法、用户判断、模型推断、反例和局限。缺失部分直接说明，结论必须体现限制。',
+    '回答研究问题。分别给出结论、事实与证据、当事人说法、用户判断、模型推断、反例和局限。每条事实与结论后用【来源1】标注 sources 中从 1 开始的序号，多条连续标注如【来源1】【来源2】。缺少证据时写明无法确认。',
 }
 export function requestFor(action: Action, input: Snapshot, online: boolean) {
   const prompt = [
@@ -81,7 +81,13 @@ export function requestFor(action: Action, input: Snapshot, online: boolean) {
   return { prompt, schema: z.toJSONSchema(schemas[action]), online }
 }
 
-function collect(input: Snapshot, raw: z.infer<typeof sources>, visited: string[], now: string) {
+function collect(
+  input: Snapshot,
+  raw: z.infer<typeof sources>,
+  visited: string[],
+  now: string,
+  skipped?: Map<string, string>,
+) {
   const provided: Evidence[] = input.materials.flatMap((material) => material.result.sources ?? [])
   const { message } = input
   if (message?.url && message.content)
@@ -105,9 +111,13 @@ function collect(input: Snapshot, raw: z.infer<typeof sources>, visited: string[
     }
     if (!visited.includes(item.url)) {
       const matches = provided.filter((e) => e.url === item.url)
-      if (!matches.length) throw new Error('未取得模型所引出处，请检查来源')
       const actual = matches.find((e) => e.excerpt.includes(item.excerpt))
-      if (!actual) throw new Error('摘录不在所选材料中')
+      if (!actual) {
+        const reason = matches.length ? '摘录不在所选材料中' : '未取得模型所引出处'
+        if (!skipped) throw new Error(reason)
+        skipped.set(item.url, reason)
+        continue
+      }
       Object.assign(source, actual, {
         excerpt: item.excerpt,
         checkedAt: actual.checkedAt ?? now,
@@ -135,19 +145,21 @@ function collect(input: Snapshot, raw: z.infer<typeof sources>, visited: string[
     byUrl.set(item.url, source)
   }
   function refs(urls: string[]) {
-    return [...new Set(urls.map((url) => aliases.get(url) ?? url))].map((url) => {
+    return [...new Set(urls.map((url) => aliases.get(url) ?? url))].flatMap((url) => {
       const e = byUrl.get(url)
-      if (!e) throw new Error('引用未指向已取得的证据')
-      return e
+      if (e) return [e]
+      if (!skipped) throw new Error('引用未指向已取得的证据')
+      if (!skipped.has(url)) skipped.set(url, '引用缺少对应出处')
+      return []
     })
   }
   return { refs, items: [...byUrl.values()] }
 }
 
-function verify(item: z.infer<typeof claim>, refs: Evidence[]): Claim {
+function verify(item: z.infer<typeof claim>, refs: Evidence[], incomplete: boolean): Claim {
   const { text, conditions, missing, verdict } = item
-  if (!refs.length && verdict !== '无法确认') throw new Error('无证据的确定性结论')
   const limits = []
+  if (incomplete) limits.push(refs.length ? '部分引用未核实' : '引用均未核实')
   if (!refs.some((e) => e.type === '原始材料')) limits.push('缺少原始材料')
   if (verdict === '证据冲突' && refs.length < 2) limits.push('缺少独立来源')
   if (/\d/.test(text) && (!conditions || /不明|未知|未提供|不详/.test(conditions)))
@@ -178,13 +190,26 @@ export function evaluate(
   output: unknown,
   visited: string[],
   now: string,
+  linkFailures?: ReadonlyMap<string, string>,
 ): Result {
-  const evidence = (raw: z.infer<typeof sources>) => collect(input, raw, visited, now)
+  const skipped = new Map<string, string>()
+  const evidence = (raw: z.infer<typeof sources>) => collect(input, raw, visited, now, skipped)
+  function warning(items: Evidence[]) {
+    if (!skipped.size) return
+    const reasons = new Set([...skipped].map(([url, reason]) => linkFailures?.get(url) ?? reason))
+    const status = items.length ? '部分引用未通过核对' : '没有可核实的引用'
+    const note = action === 'expand' ? '以下内容仅供选题，事实和数字仍需核实。' : '相关内容仍需核实。'
+    return `${status}，已排除 ${skipped.size} 个出处（${[...reasons].join('、')}）。${note}`
+  }
   if (action === 'verify') {
     const fields = parse(schemas.verify, output)
     const { refs, items } = evidence(fields.sources)
-    const claims = fields.claims.map((c) => verify(c, refs(c.references)))
-    return { summary: claims.map((c) => c.text + ' · ' + c.verdict).join('\n'), claims, sources: items }
+    const claims = fields.claims.map((c) => {
+      const available = refs(c.references)
+      return verify(c, available, c.references.some((url) => skipped.has(url)))
+    })
+    const summary = claims.map((c) => c.text + ' · ' + c.verdict).join('\n')
+    return { summary, claims, sources: items, warning: warning(items) }
   }
   if (action === 'expand') {
     const fields = parse(schemas.expand, output)
@@ -205,33 +230,49 @@ export function evaluate(
       support,
       opposition,
       questions,
-      angles: fields.angles.map((a) => ({ ...a, references: refs(a.references).map((e) => e.url) })),
+      angles: fields.angles.map((a) => {
+        const references = refs(a.references).map((e) => e.url)
+        const incomplete = a.references.some((url) => skipped.has(url))
+        const note = references.length ? '部分引用未核实' : '引用均未核实'
+        return { ...a, references, limits: incomplete ? a.limits + '；' + note : a.limits }
+      }),
     }
     const angles = expansion.angles.map((a) =>
       ['推断：' + a.text, '限制：' + a.limits, ...refs(a.references).map((e) => e.title)].join(' · '),
     )
-    return { summary, angles, expansion, sources: items }
+    return { summary, angles, expansion, sources: items, warning: warning(items) }
   }
   if (action === 'research') {
     const fields = parse(schemas.research, output)
-    const { items } = evidence(fields.sources)
+    const { items, refs } = evidence(fields.sources)
     if (/https?:\/\/|\]\s*\(/i.test(JSON.stringify({ ...fields, sources: undefined })))
       throw new Error('正文包含未验证链接')
+    // 去重和排除失效引用后，模型给出的序号不再对应最终的来源列表。
+    function annotate(value: string, flagUnmarked = true) {
+      const marked = value.replace(/【来源(\d+)】/g, (_, n) => {
+        const source = fields.sources[Number(n) - 1]
+        if (!source || skipped.has(source.url)) return '【引用未核实】'
+        const [matched] = refs([source.url])
+        return matched ? `【来源${items.indexOf(matched) + 1}】` : '【引用未核实】'
+      })
+      return skipped.size && flagUnmarked && !/【来源\d+】/.test(value) ? '【待核实】' + marked : marked
+    }
     const summary =
-      (items.some((e) => e.type === '原始材料') ? '' : '缺少原始材料，无法确认。') + fields.summary
+      (items.some((e) => e.type === '原始材料') ? '' : '缺少原始材料，无法确认。') + annotate(fields.summary)
+    const notice = warning(items)
     const sections = [
       ['研究问题', input.question || '分析当前消息'],
       ['结论', summary],
-      ['事实与证据', fields.facts],
-      ['当事人说法', fields.statements],
-      ['用户判断', fields.judgments],
-      ['模型推断', fields.inference],
-      ['反例', fields.counterexamples],
-      ['局限', fields.limitations],
+      ['事实与证据', annotate(fields.facts)],
+      ['当事人说法', annotate(fields.statements)],
+      ['用户判断', annotate(fields.judgments, false)],
+      ['模型推断', annotate(fields.inference)],
+      ['反例', annotate(fields.counterexamples)],
+      ['局限', annotate(fields.limitations, false)],
     ]
     const bibliography = items.map(
-      (e) =>
-        '- ' +
+      (e, index) =>
+        `- 【来源${index + 1}】` +
         escapeMarkdown(e.title) +
         '（' +
         escapeMarkdown(e.type) +
@@ -247,12 +288,13 @@ export function evaluate(
     const markdown = [
       '# ' + escapeMarkdown(input.message?.title || '研究报告'),
       '生成时间 ' + now,
+      ...(notice ? ['> ' + escapeMarkdown(notice)] : []),
       ...sections.map(([title, value]) => '## ' + title + '\n\n' + escapeMarkdown(value)),
       '## 来源\n\n' + (bibliography.join('\n') || '无可核验的外部来源'),
     ].join('\n\n')
-    return { summary, markdown, sources: items }
+    return { summary, markdown, sources: items, warning: notice }
   }
-  const { items } = evidence(parse(schemas.search, output).sources)
+  const { items } = collect(input, parse(schemas.search, output).sources, visited, now)
   return {
     summary: '检索到 ' + items.length + ' 条资料',
     sources: items,

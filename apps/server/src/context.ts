@@ -26,6 +26,11 @@ export type Context = {
 }
 export type Runner = (
   input: RunnerInput,
-) => Promise<{ output: unknown; visitedUrls: string[]; usage?: Record<string, number> }>
+) => Promise<{
+  output: unknown
+  visitedUrls: string[]
+  linkFailures?: Map<string, string>
+  usage?: Record<string, number>
+}>
 export type Policy = { check: () => Promise<void>; pause: (reason: string) => void; run: Runner }
 export type Submit = (input: JobInput) => unknown

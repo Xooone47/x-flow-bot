@@ -1,14 +1,6 @@
 import type { ReactNode } from 'react'
 import { Alert, Button, message } from 'antd'
-import {
-  ArrowUpRight,
-  Bookmark,
-  CircleDashed,
-  EyeOff,
-  NotebookPen,
-  Rss,
-  Telescope,
-} from 'lucide-react'
+import { ArrowUpRight, Bookmark, NotebookPen, Rss } from 'lucide-react'
 import type { Entry, Message } from '@xflow/contracts'
 import { api, useAction } from './api'
 import { formatTime, isWebLink } from './reader'
@@ -104,38 +96,15 @@ export function Labels({ item }: { item: Message }) {
   ) : null
 }
 export function Controls({ item }: { item: Message }) {
-  const actions = [
-    {
-      label: item.favorite ? '取消收藏' : '收藏',
-      Icon: Bookmark,
-      active: item.favorite,
-      patch: { favorite: !item.favorite },
-    },
-    {
-      label: item.pending ? '移出待研究' : '待研究',
-      Icon: Telescope,
-      active: item.pending,
-      patch: { pending: !item.pending },
-    },
-    {
-      label: item.ignored ? '恢复' : '忽略',
-      Icon: item.ignored ? CircleDashed : EyeOff,
-      active: false,
-      patch: { ignored: !item.ignored },
-    },
-  ]
   return (
     <div className={s.controls}>
-      {actions.map(({ label, Icon, active, patch }) => (
-        <button
-          key={label}
-          className={active ? s.active : ''}
-          onClick={() => changeState(item, patch)}
-        >
-          <Icon size={16} aria-hidden fill={active && Icon === Bookmark ? 'currentColor' : 'none'} />
-          <span>{label}</span>
-        </button>
-      ))}
+      <button
+        className={item.favorite ? s.active : ''}
+        onClick={() => changeState(item, { favorite: !item.favorite })}
+      >
+        <Bookmark size={16} aria-hidden fill={item.favorite ? 'currentColor' : 'none'} />
+        <span>{item.favorite ? '取消收藏' : '收藏'}</span>
+      </button>
     </div>
   )
 }

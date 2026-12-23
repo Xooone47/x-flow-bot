@@ -4,7 +4,7 @@ import { api, notifyError } from './api'
 import { queryString, type Filters } from './reader'
 
 export type Panel =
-  'sources' | 'topics' | 'ignored' | 'tools' | 'recovery' | 'tasks' | 'online' | 'add' | 'menu' | 'newSource'
+  'sources' | 'topics' | 'tools' | 'recovery' | 'tasks' | 'online' | 'add' | 'menu' | 'newSource'
 export type Action = Exclude<Job['action'], 'search'>
 type Store = {
   filters: Filters
@@ -61,16 +61,11 @@ export async function changeState(item: Message, patch: Parameters<typeof api.st
   try {
     const updated = await api.state(item.id, patch)
     const { selection, feed, filters } = get()
-    if (selection?.id === updated.id) set({ selection: updated.ignored ? undefined : updated })
+    if (selection?.id === updated.id) set({ selection: updated })
     if (!feed) return
     const items = feed.items
       .map((m) => (m.id === updated.id ? updated : m))
-      .filter(
-        (m) =>
-          !m.ignored &&
-          (filters.state !== 'favorite' || m.favorite) &&
-          (filters.state !== 'pending' || m.pending),
-      )
+      .filter((m) => filters.state !== 'favorite' || m.favorite)
     set({ feed: { ...feed, items } })
     return updated
   } catch (e) {

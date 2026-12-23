@@ -19,8 +19,6 @@ export interface Message extends Entry {
   tags: string[]
   topics: string[]
   favorite: boolean
-  pending: boolean
-  ignored: boolean
   hasResearch?: boolean
 }
 export type Topic = { id: string; name: string; keywords: string[] }
@@ -96,6 +94,7 @@ export type Expansion = {
 }
 export type Result = {
   summary: string
+  warning?: string
   claims?: Claim[]
   sources: Evidence[]
   angles?: string[]
