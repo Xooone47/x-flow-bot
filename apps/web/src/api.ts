@@ -33,6 +33,7 @@ async function request<T>(path: string, method = 'GET', data?: unknown): Promise
 export const api = {
   health: () => request<{ ok: boolean }>('/health'),
   feed: (query: string) => request<Page>('/messages?' + query),
+  missingMessages: (ids: string[]) => request<string[]>('/messages/missing', 'POST', { ids }),
   detail: (id: string) => request<Message>('/messages/' + id),
   hithinkDetail: (id: string) => request<Message>('/messages/' + id + '/hithink-detail', 'POST'),
   capture: (entry: Entry) => request<Message>('/messages', 'POST', entry),
@@ -55,6 +56,8 @@ export const api = {
   search: (query: string, channel: string) =>
     request<{ items: Entry[] } | { job: Job }>('/search', 'POST', { query, channel }),
   jobs: () => request<{ items: Job[] }>('/jobs'),
+  removeJob: (id: string) => request('/jobs/' + id, 'DELETE'),
+  removeReport: (id: string, hash: string) => request('/artifacts/' + id, 'DELETE', { hash }),
   start: (input: JobInput) => request<Job>('/jobs', 'POST', input),
   cancel: (id: string) => request<Job>('/jobs/' + id + '/cancel', 'POST'),
   artifacts: () => request<{ items: Artifact[] }>('/artifacts'),

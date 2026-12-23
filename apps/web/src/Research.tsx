@@ -9,9 +9,9 @@ import { Report } from './Report'
 import { closeDetail, refreshJobs, select, show, useReader, type Action } from './store'
 import s from './App.module.less'
 
-const names = { verify: '验证', expand: '拓展', research: '研究', search: '联网搜索' }
+export const names = { verify: '验证', expand: '拓展', research: '研究', search: '联网搜索' }
 const descriptions = { verify: '核实消息真伪', expand: '挖掘写作角度', research: '解答具体问题' }
-const statuses = {
+export const statuses = {
   queued: '排队中',
   running: '运行中',
   success: '已完成',
@@ -31,18 +31,29 @@ function Duration({ job }: { job: Job }) {
   return <> · {Math.max(0, Math.floor((end - Date.parse(job.startedAt)) / 1000))} 秒</>
 }
 
-function JobView({
+export function JobView({
   job,
+  inTaskCenter,
+  onSave,
   onFollow,
   revision,
 }: {
   job: Job
+  inTaskCenter?: boolean
+  onSave?: () => void
   onFollow?: (id: string) => void
   revision?: number
 }) {
   const { busy, error, run } = useAction()
   const [read, setRead] = useState(false)
   const result = job.result
+  const usage = job.usage && (
+    <small>
+      {Object.entries(job.usage)
+        .map(([name, value]) => name + ' ' + value)
+        .join(' · ')}
+    </small>
+  )
   const running = job.status === 'queued' || job.status === 'running'
   const command = () =>
     run(async () => {
@@ -59,20 +70,19 @@ function JobView({
         </Tag>
         <small>{formatTime(job.createdAt)}</small>
       </div>
-      {job.question && <b>{job.question}</b>}
+      {job.question && !inTaskCenter && <b>{job.question}</b>}
       <small>
         Codex · {job.online ? '允许联网' : '仅所选材料'}
         <Duration job={job} />
         {job.revision && ' · 材料 v' + job.revision}
       </small>
       {job.step && job.status !== 'success' && <small>{job.step}</small>}
-      {job.usage && (
-        <small>
-          {Object.entries(job.usage)
-            .map(([name, value]) => name + ' ' + value)
-            .join(' · ')}
-        </small>
-      )}
+      {usage && inTaskCenter ? (
+        <details>
+          <summary>模型用量</summary>
+          {usage}
+        </details>
+      ) : usage}
       {revision && job.revision !== revision && (
         <Alert type="warning" message="原消息已更新，此结果使用旧版材料" />
       )}
@@ -126,7 +136,9 @@ function JobView({
             ))}
         </>
       )}
-      {job.artifactId && read && <Report id={job.artifactId} onFollow={onFollow} />}
+      {job.artifactId && read && (
+        <Report key={job.artifactId} id={job.artifactId} onFollow={onFollow} onSave={onSave} />
+      )}
       <ErrorNote error={error} />
       <div className={s.wrap}>
         {job.artifactId && (
@@ -149,21 +161,6 @@ function JobView({
         </Button>
       </div>
     </section>
-  )
-}
-
-export function Tasks() {
-  const jobs = useReader((v) => v.jobs)
-  return (
-    <Drawer open title="任务中心" width={540} onClose={() => show()}>
-      <div className={s.stack}>
-        <small>关闭页面后任务会在本地后台继续。重试与重新生成会重新调用模型。</small>
-        {!jobs.length && <p>暂无任务</p>}
-        {jobs.map((job) => (
-          <JobView job={job} key={job.id} />
-        ))}
-      </div>
-    </Drawer>
   )
 }
 

@@ -23,6 +23,13 @@ export function registerMessages(app: FastifyInstance, ctx: ReturnType<typeof op
     return ctx.message(result.ids[0])
   })
   app.get('/api/messages', async (req) => ctx.list(query.parse(req.query)))
+  app.post('/api/messages/missing', async (req) => {
+    const { ids } = z.object({ ids: z.array(z.string()) }).parse(req.body)
+    return ctx.db
+      .prepare('SELECT value FROM json_each(?) WHERE value NOT IN (SELECT id FROM messages)')
+      .all(JSON.stringify(ids))
+      .map((row) => row.value)
+  })
   app.get<{ Params: { id: string } }>('/api/messages/:id', async (req) => ctx.message(req.params.id))
   app.patch<{ Params: { id: string } }>('/api/messages/:id/state', async (req) =>
     ctx.state(req.params.id, statePatch.parse(req.body)),

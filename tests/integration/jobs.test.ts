@@ -169,6 +169,58 @@ async function until(id: string, status: Job['status']) {
   return get(id)
 }
 
+it('删除任务保留报告，运行中和排队中的任务不能删除', async () => {
+  run.mockResolvedValueOnce({ output, visitedUrls: [] })
+  const done = await until((await submit(research)).id, 'success')
+  const remove = (id: string) => app.inject({ method: 'DELETE', url: '/api/jobs/' + id })
+  expect((await remove(done.id)).statusCode).toBe(200)
+  expect((await app.inject('/api/jobs/' + done.id)).statusCode).toBe(404)
+  expect((await app.inject('/api/artifacts/' + done.artifactId)).json().markdown).toContain('低')
+  const pending = pendingRun()
+  run.mockReturnValueOnce(pending.promise)
+  const running = await until((await submit(search)).id, 'running')
+  const waiting = await submit(research)
+  for (const id of [running.id, waiting.id]) expect((await remove(id)).statusCode).toBe(409)
+  pending.resolve({ output: { sources: [] }, visitedUrls: [] })
+})
+
+it.each(['任务', '报告'])('追问运行期间删除父%s仍能保存结果和原版本关系', async (kind) => {
+  run.mockResolvedValueOnce({ output, visitedUrls: [] })
+  const parent = await until((await submit(research)).id, 'success')
+  const file = new Reports(db, dir).read(parent.artifactId!)
+  const pending = pendingRun()
+  run.mockReturnValueOnce(pending.promise)
+  const child = await submit({ ...research, parentId: kind === '任务' ? parent.id : file.id })
+  await until(child.id, 'running')
+  const deleted = await app.inject({
+    method: 'DELETE',
+    url: kind === '任务' ? '/api/jobs/' + parent.id : '/api/artifacts/' + file.id,
+    payload: kind === '报告' ? { hash: file.hash } : undefined,
+  })
+  expect(deleted.statusCode).toBe(200)
+  pending.resolve({ output, visitedUrls: [] })
+  const saved = await until(child.id, 'success')
+  expect((await app.inject('/api/artifacts/' + saved.artifactId)).json().parentId).toBe(file.id)
+})
+
+it('按版本删除报告，保留任务，最后一版删除后不再复用已删报告', async () => {
+  run.mockResolvedValue({ output, visitedUrls: [] })
+  const done = await until((await submit(research)).id, 'success')
+  const reports = new Reports(db, dir)
+  const first = reports.read(done.artifactId!)
+  const second = reports.save(first.id, first.hash, '新版').report
+  const remove = (id: string, hash: string) =>
+    app.inject({ method: 'DELETE', url: '/api/artifacts/' + id, payload: { hash } })
+  expect((await remove(first.id, '0'.repeat(64))).statusCode).toBe(409)
+  expect((await remove(first.id, first.hash)).statusCode).toBe(200)
+  expect((await get(done.id)).artifactId).toBe(second.id)
+  expect((await remove(second.id, second.hash)).statusCode).toBe(200)
+  expect(new Reports(db, dir).list()).toEqual([])
+  expect(await get(done.id)).toMatchObject({ status: 'success', id: done.id })
+  expect((await get(done.id)).artifactId).toBeUndefined()
+  expect((await submit(research)).id).not.toBe(done.id)
+})
+
 it('双击复用执行中的任务，历史复用不占额度，主动重新生成才执行', async () => {
   const pending = pendingRun()
   run.mockImplementationOnce(async ({ progress }) => {

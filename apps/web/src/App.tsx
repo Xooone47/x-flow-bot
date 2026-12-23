@@ -18,12 +18,13 @@ import {
   Settings2,
   X,
 } from 'lucide-react'
-import { load, connect, select, show, useReader, type Action } from './store'
+import { load, connect, openTasks, select, show, useReader, type Action } from './store'
 import { feedSummary, type Filters } from './reader'
 import { Attribution, Controls, Labels, WebLink, Field } from './Common'
 import { Capture } from './Capture'
 import { Settings } from './Settings'
-import { Online, Tasks, Workspace } from './Research'
+import { Online, Workspace } from './Research'
+import { Tasks } from './Tasks'
 import s from './App.module.less'
 
 const states = [
@@ -33,7 +34,7 @@ const states = [
 ] as const
 const actions = { verify: '验证', expand: '拓展', research: '研究' }
 function Navigation() {
-  const { filters, topics, sources, status } = useReader()
+  const { filters, topics, sources, status, tasks } = useReader()
   const navigate = (next: Filters) => {
     show()
     void load(next)
@@ -52,13 +53,17 @@ function Navigation() {
         {states.map(({ id, name, Icon }) => (
           <button
             key={name}
-            className={filters.state === id ? s.current : ''}
+            className={!tasks && filters.state === id ? s.current : ''}
             onClick={() => navigate(id ? { ...filters, state: id } : {})}
           >
             <Icon size={18} />
             {name}
           </button>
         ))}
+        <button className={tasks ? s.current : ''} onClick={openTasks}>
+          <Activity size={18} />
+          任务中心
+        </button>
         <div className={s.section}>
           关注主题
           <button title="主题管理" aria-label="主题管理" onClick={() => show('topics')}>
@@ -67,7 +72,7 @@ function Navigation() {
         </div>
         {topics?.items.map((t, index) => (
           <button
-            className={filters.topic === t.id ? s.current : ''}
+            className={!tasks && filters.topic === t.id ? s.current : ''}
             key={t.id}
             onClick={() => navigate({ ...filters, topic: filters.topic === t.id ? undefined : t.id })}
           >
@@ -90,7 +95,7 @@ function Navigation() {
         {[{ id: 'manual', name: '手动收录', error: '' }, ...(sources?.items ?? [])].map((source) => (
           <button
             key={source.id}
-            className={filters.sourceId === source.id ? s.current : ''}
+            className={!tasks && filters.sourceId === source.id ? s.current : ''}
             onClick={() =>
               navigate({ ...filters, sourceId: filters.sourceId === source.id ? undefined : source.id })
             }
@@ -161,7 +166,7 @@ function Header() {
         <span>联网搜索</span>
       </Button>
       <div className={s.grow} />
-      <Button type="text" aria-label="任务中心" onClick={() => show('tasks')} icon={<Activity size={17} />}>
+      <Button type="text" aria-label="任务中心" onClick={openTasks} icon={<Activity size={17} />}>
         <span>任务中心</span>
         {running > 0 && <b>{running}</b>}
       </Button>
@@ -414,7 +419,7 @@ function Timeline() {
 }
 
 export function App() {
-  const { panel, selection } = useReader()
+  const { panel, selection, tasks } = useReader()
   useEffect(connect, [])
   return (
     <div className={s.shell}>
@@ -422,11 +427,17 @@ export function App() {
         <Navigation />
       </div>
       <div className={s.body}>
-        <Header />
-        <div className={s.columns}>
-          <Timeline />
-          {selection && <Workspace key={selection.id} item={selection} />}
-        </div>
+        {tasks ? (
+          <Tasks />
+        ) : (
+          <>
+            <Header />
+            <div className={s.columns}>
+              <Timeline />
+              {selection && <Workspace key={selection.id} item={selection} />}
+            </div>
+          </>
+        )}
       </div>
       <Drawer
         width={245}
@@ -440,7 +451,6 @@ export function App() {
       </Drawer>
       <Capture />
       <Online />
-      {panel === 'tasks' && <Tasks />}
       <Settings />
     </div>
   )

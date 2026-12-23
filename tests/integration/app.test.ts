@@ -48,6 +48,7 @@ test('hand capture to supervised report survives full restart', async () => {
   app = open()
   const page = (await app.inject({ url: '/api/messages', headers })).json()
   expect(page.items[0].hasResearch).toBe(true)
+  expect((await post('messages/missing', { ids: [item.id, 'expired'] })).json()).toEqual(['expired'])
   expect((await post('jobs', input)).json().id).toBe(task.id)
   expect(run).toHaveBeenCalledTimes(1)
   expect((await post('jobs', { ...input, regenerate: true })).statusCode).toBe(400)

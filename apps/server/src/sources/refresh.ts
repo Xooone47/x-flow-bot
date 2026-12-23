@@ -1,5 +1,7 @@
 import type { Source, SourceStatus } from '@xflow/contracts'
 import type { Context } from '../context'
+import { retentionCutoff } from '../messages/retention'
+import { identity } from '../messages/ingest'
 import { collect, signature } from './registry'
 import { SourceError } from './public-http'
 import type { HithinkBudget } from './hithink-budget'
@@ -39,7 +41,12 @@ export async function refresh(
   if (!current || signature(current) !== signature(source) || (source.enabled && !current.enabled)) {
     throw new SourceError('来源已停用、删除或修改，本批次未保存')
   }
-  const { added } = ctx.ingest(current.id, current.name, batch.items, batch.cursor)
+  const cutoff = retentionCutoff()
+  const expired = ctx.db.prepare('SELECT 1 FROM expired_undated WHERE sourceId=? AND identity=?')
+  const items = batch.items.filter((item) =>
+    item.publishedAt ? item.publishedAt >= cutoff : !expired.get(current.id, identity(item)),
+  )
+  const { added } = ctx.ingest(current.id, current.name, items, batch.cursor)
   const lastSuccess = new Date().toISOString()
   let gap = previous.gap
   if (

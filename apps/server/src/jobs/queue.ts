@@ -55,6 +55,13 @@ export class Queue {
     return rows.map((row) => unpack({ payload: row.payload }))
   }
 
+  remove(id: string) {
+    const job = this.get(id)
+    if (job.status === 'running' || job.status === 'queued') throw fail('请先取消进行中的任务', 409)
+    this.ctx.db.prepare('DELETE FROM jobs WHERE id=?').run(id)
+    this.ctx.notify({ type: 'jobs', id })
+  }
+
   private update(job: Job) {
     this.ctx.db
       .prepare('UPDATE jobs SET payload=?,status=? WHERE id=?')
@@ -184,6 +191,7 @@ export class Queue {
     const { regenerate, ...input } = request.parse(raw)
     input.materialIds = [...new Set(input.materialIds)].sort()
     const snapshot = this.snapshot(input)
+    if (input.parentId) input.parentId = this.parentArtifact(input.parentId)
     const data = JSON.stringify(snapshot)
     assertPublicText(data)
     if (Buffer.byteLength(data) > 512_000) throw fail('材料过长，请减少勾选内容')
@@ -192,7 +200,9 @@ export class Queue {
       const row = this.ctx.db
         .prepare(
           `SELECT payload FROM jobs WHERE fingerprint=? AND
-        (status IN ('running','queued') OR (status='success' AND ?=0)) ORDER BY rowid DESC LIMIT 1`,
+        (status IN ('running','queued') OR (status='success' AND ?=0
+          AND (action!='research' OR json_extract(payload,'$.artifactId') IS NOT NULL)))
+        ORDER BY rowid DESC LIMIT 1`,
         )
         .get(hash, Number(!!regenerate))
       return row && unpack({ payload: row.payload })
@@ -276,7 +286,7 @@ export class Queue {
             jobId: job.id,
             question: job.question || '分析当前消息',
             citations: job.result.sources,
-            parentId: job.parentId ? this.parentArtifact(job.parentId) : undefined,
+            parentId: job.parentId,
           },
           job.result.markdown!,
         )

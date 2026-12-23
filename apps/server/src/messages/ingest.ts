@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import type { Context } from '../context'
 import type { Entry } from '@xflow/contracts'
-function identity(e: Entry) {
+export function identity(e: Entry) {
   if (e.externalId) return 'id:' + e.externalId
   if (e.url) {
     const link = new URL(e.url)
@@ -15,7 +15,7 @@ function identity(e: Entry) {
   return (
     'text:' +
     createHash('sha256')
-      .update(JSON.stringify([e.title, e.publishedAt, e.content]))
+      .update(JSON.stringify([e.title, e.publishedAt, e.content ?? '']))
       .digest('hex')
   )
 }

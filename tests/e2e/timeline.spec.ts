@@ -176,3 +176,88 @@ test('断线后按原筛选重连，不重新提交任务', async ({ page }) => 
   await expect(button(page, '不匹配')).toHaveCount(0)
   expect((await (await page.request.get('/api/settings')).json()).used).toBe(before)
 })
+
+test('侧栏任务中心可分别清理任务和报告，保留原消息', async ({ page }) => {
+  const item = await save(page, '清理样本')
+  await page.request.patch('/api/settings', {
+    headers: { origin },
+    data: { enabled: true, accepted: true, dailyLimit: 20 },
+  })
+  await page.request.post('/api/jobs', {
+    headers: { origin },
+    data: { action: 'research', messageId: item.id, revision: 1, question: '独立清理测试' },
+  })
+  await page.goto('/')
+  await page.getByRole('navigation').getByRole('button', { name: '任务中心' }).click()
+  await expect(page.getByRole('heading', { name: '任务中心' })).toBeVisible()
+  await page.getByPlaceholder('搜索任务').fill('独立清理测试')
+  const select = page.getByRole('checkbox', { name: /选择.*独立清理测试/ })
+  await select.check()
+  await button(page, '删除所选').click()
+  await button(page, '取消').click()
+  await expect(select).toBeChecked()
+  await button(page, '删除所选').click()
+  await button(page, '确认删除').click()
+  await expect(select).toHaveCount(0)
+  await page.setViewportSize({ width: 390, height: 820 })
+  await page.getByRole('button', { name: /研究报告/ }).click()
+  await page.getByPlaceholder('搜索报告').fill('独立清理测试')
+  await page.getByRole('button', { name: /报告 v1.*独立清理测试/ }).click()
+  await button(page, '编辑报告').click()
+  await page.getByLabel('报告正文').fill('独立版本内容')
+  await button(page, '保存新版本').click()
+  await expect(page.getByText('独立版本内容')).toBeVisible()
+  await expect(page.getByRole('button', { name: /报告 v2.*独立清理测试/ })).toHaveAttribute('aria-current', 'true')
+  await button(page, '版本 1').click()
+  await expect(page.getByRole('button', { name: /报告 v1.*独立清理测试/ })).toHaveAttribute('aria-current', 'true')
+  await button(page, '返回列表').click()
+  await page.getByRole('checkbox', { name: /独立清理测试 v1/ }).check()
+  await button(page, '删除所选').click()
+  await button(page, '确认删除').click()
+  await expect(select).toHaveCount(1)
+  await page.getByRole('checkbox', { name: /独立清理测试 v2/ }).check()
+  await button(page, '删除所选').click()
+  await button(page, '确认删除').click()
+  await expect(select).toHaveCount(0)
+  await button(page, '导航').click()
+  await button(page, '全部消息').click()
+  await expect(button(page, '清理样本')).toBeVisible()
+})
+
+test('默认首份报告编辑时新报告到达不切走，切换页面后仍保留草稿', async ({ page }) => {
+  const item = await save(page, '草稿保护')
+  await page.request.patch('/api/settings', {
+    headers: { origin },
+    data: { enabled: true, accepted: true, dailyLimit: 20 },
+  })
+  const submit = async (question: string) => {
+    const response = await page.request.post('/api/jobs', {
+      headers: { origin },
+      data: { action: 'research', messageId: item.id, revision: 1, question },
+    })
+    expect(response.ok()).toBe(true)
+    return response.json()
+  }
+  const first = await submit('先完成的报告')
+  await expect.poll(async () => (await (await page.request.get('/api/jobs/' + first.id)).json()).status)
+    .toBe('success')
+  await page.goto('/')
+  await page.getByRole('navigation').getByRole('button', { name: '任务中心' }).click()
+  const reports = page.getByRole('button', { name: /研究报告/ })
+  await reports.click()
+  await expect(page.getByRole('heading', { name: '先完成的报告' })).toBeVisible()
+  await button(page, '编辑报告').click()
+  const draft = page.getByLabel('报告正文')
+  await draft.fill('尚未保存的段落')
+  await submit('后完成的报告')
+  await expect(page.getByRole('checkbox', { name: /后完成的报告/ })).toBeVisible()
+  await expect(draft).toHaveValue('尚未保存的段落')
+  await button(page, '全部消息').click()
+  await page.getByRole('navigation').getByRole('button', { name: '任务中心' }).click()
+  await reports.click()
+  await page.getByRole('button', { name: /报告 v1.*先完成的报告/ }).click()
+  await expect(draft).toHaveValue('尚未保存的段落')
+  await button(page, '取消编辑').click()
+  await button(page, '编辑报告').click()
+  await expect(draft).not.toHaveValue('尚未保存的段落')
+})

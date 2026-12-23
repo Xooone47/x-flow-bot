@@ -1,5 +1,6 @@
 import type { Source, SourceStatus } from '@xflow/contracts'
 import type { Context } from '../context'
+import { cleanMessages } from '../messages/retention'
 import { hithinkKey } from './credentials'
 import { signature } from './registry'
 import { SourceError } from './public-http'
@@ -8,6 +9,7 @@ import { HithinkBudget } from './hithink-budget'
 
 export class Scheduler {
   readonly budget: HithinkBudget
+  private nextCleanup = 0
   private active = new Map<string, Promise<{ added: number }>>()
   constructor(private ctx: Context) {
     this.budget = new HithinkBudget(ctx.db)
@@ -104,6 +106,10 @@ export class Scheduler {
   }
 
   async tick() {
+    if (Date.now() >= this.nextCleanup) {
+      this.nextCleanup = Date.now() + 3600000
+      cleanMessages(this.ctx)
+    }
     const { items } = this.ctx.config<Source>('sources')
     const due = items.filter((source) => {
       const { nextRun } = this.status(source)

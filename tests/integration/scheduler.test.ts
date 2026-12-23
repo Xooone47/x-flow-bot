@@ -60,6 +60,83 @@ afterEach(() => {
   vi.resetAllMocks()
 })
 
+it('启动和每小时清理超过 72 小时的消息，保留跨栏目收藏直到取消收藏', async () => {
+  const scheduler = setup([])
+  vi.setSystemTime(new Date('2026-12-17T00:59:59.999Z'))
+  const flash = { title: '快讯', externalId: '1', metadata: { provider: 'hithink' } }
+  const old = { title: '旧消息', externalId: '2' }
+  const { ids } = ctx.ingest('us', '美股', [flash, old])
+  ctx.ingest('hk', '港股', [flash])
+  ctx.ingest('us', '美股', [{ ...old, title: '修订' }], 'cursor')
+  ctx.state(ids[0], { favorite: true })
+  ctx.state(ids[1], { favorite: true })
+  ctx.state(ids[1], { favorite: false })
+  vi.setSystemTime(new Date('2026-12-17T01:00:00Z'))
+  ctx.ingest('manual', '手动', [{ title: '刚好三天' }])
+  vi.setSystemTime(start)
+  await scheduler.tick()
+  expect(ctx.list({}).items.map((m) => m.title)).toEqual(['刚好三天', '快讯'])
+  expect(ctx.list({ sourceId: 'hk' }).items).toMatchObject([{ id: ids[0], favorite: true }])
+  expect(ctx.db.prepare('SELECT messageId FROM activity').all()).toEqual([{ messageId: ids[0] }])
+  expect(ctx.db.prepare('SELECT * FROM revisions').all()).toEqual([])
+  expect(ctx.cursor('us')).toBe('cursor')
+  ctx.state(ids[0], { favorite: false })
+  vi.setSystemTime(start + 3600000)
+  await scheduler.tick()
+  expect(ctx.list({}).items).toEqual([])
+})
+
+it('无发布时间按首次收录清理，重启后同源旧条目不重入，其他来源不受影响', async () => {
+  const scheduler = setup([source, other])
+  read.mockResolvedValue(page(1))
+  await scheduler.refresh(source)
+  const id = ctx.list({}).items[0].id
+  vi.setSystemTime(start + 48 * 3600000)
+  await scheduler.refresh(source)
+  vi.setSystemTime(start + 73 * 3600000)
+  ctx.db.close()
+  ctx = open()
+  const notify = vi.spyOn(ctx, 'notify')
+  const restarted = new Scheduler(ctx)
+  await restarted.tick()
+  expect(ctx.list({}).items.map((item) => item.sourceId)).toEqual(['other'])
+  expect(restarted.status(source).added).toBe(0)
+  expect(notify).toHaveBeenCalledWith({ type: 'messagesRemoved', ids: [id] })
+  ctx.db.close()
+  ctx = open()
+  expect((await new Scheduler(ctx).refresh(source)).added).toBe(0)
+})
+
+it('清理最高修订号后继续翻页，不跳过更新时间变化的第 31 条消息', async () => {
+  const scheduler = setup([])
+  const entries = Array.from({ length: 31 }, (_, i) => ({
+    title: String(i),
+    externalId: String(i),
+    publishedAt: new Date(start - i * 1000).toISOString(),
+  }))
+  ctx.ingest('news', '新闻', entries)
+  const old = { title: '旧', externalId: 'old', publishedAt: '2026-12-12T00:00:00Z' }
+  ctx.ingest('news', '新闻', [old, { ...old, title: '修订' }])
+  const first = ctx.list({})
+  await scheduler.tick()
+  ctx.ingest('news', '新闻', [{ ...entries[30], publishedAt: new Date(start + 1000).toISOString() }])
+  expect(ctx.list({ cursor: first.next }).items.map((item) => item.title)).toEqual(['30'])
+})
+
+it('按发布时间清理旧文章，订阅刷新不重新收录过期内容', async () => {
+  const scheduler = setup([source])
+  const publishedAt = '2026-12-16T23:00:00Z'
+  ctx.ingest('news', '新闻', [{ title: '过期', publishedAt }])
+  read.mockResolvedValue({
+    url: source.url,
+    text: `<rss><channel><item><title>过期</title><pubDate>${publishedAt}</pubDate></item>
+      <item><title>近期</title><pubDate>2026-12-19T00:00:00Z</pubDate></item></channel></rss>`,
+  })
+  await scheduler.tick()
+  expect(ctx.list({}).items.map((m) => m.title)).toEqual(['近期'])
+  expect(scheduler.status(source).added).toBe(1)
+})
+
 it('合并手动与定时请求，重启后跨过多个采集周期只执行一次，展示可能缺口', async () => {
   const first = setup([source])
   let n = 0

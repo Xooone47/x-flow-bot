@@ -116,6 +116,8 @@ export interface Job extends JobInput {
   artifactId?: string
 }
 export type Artifact = {
+  title?: string
+  question?: string
   id: string
   jobId: string
   messageId: string
@@ -128,4 +130,6 @@ export type Artifact = {
   version: number
   hash: string
 }
-export type Notice = { type: 'messages' | 'sources' | 'jobs'; id?: string }
+export type Notice =
+  | { type: 'messages' | 'sources' | 'jobs'; id?: string }
+  | { type: 'messagesRemoved'; ids: string[] }

@@ -73,7 +73,7 @@ it('保留原始 type，只有本地规则命中才标重点，按需取一次�
   const entry = {
     id: '11',
     seq: '12',
-    create_time_ms: 1700000000000,
+    create_time_ms: Math.floor(Date.now() / 1000) * 1000,
     update_time_ms: 1700000000000,
     encoded_url: 'https://news.10jqka.com.cn/20261205/a1b2.shtml',
     tags: [],

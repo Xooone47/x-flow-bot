@@ -18,6 +18,7 @@ const item: Message = {
 
 const streams: TestStream[] = []
 class TestStream {
+  onmessage?: (event: { data: string }) => void
   static CLOSED = 2
   readyState = 2
   onopen?: () => void
@@ -41,13 +42,30 @@ it('打开消息只加载详情，不修改任何状态', () => {
   expect(update).not.toHaveBeenCalled()
   expect(detail).toHaveBeenCalledWith(item.id)
 })
+it('清理通知只移除过期消息并关闭失效详情，保留收藏和翻页位置', () => {
+  vi.stubGlobal('EventSource', TestStream)
+  const keep = { ...item, id: 'keep', favorite: true }
+  const feed = { items: [item, keep], next: 'cursor', snapshot: 17, newCount: 2 }
+  useReader.setState({ feed, selection: item, action: 'research' })
+  const stop = connect()
+  try {
+    streams[0].onmessage?.({ data: JSON.stringify({ type: 'messagesRemoved', ids: [item.id] }) })
+    expect(useReader.getState().feed).toEqual({ ...feed, items: [keep] })
+    expect(useReader.getState().selection).toBeUndefined()
+    expect(useReader.getState().action).toBeUndefined()
+  } finally {
+    stop()
+  }
+})
 it('后台重启后即使 SSE 已永久关闭也能重连，保留分页，按原筛选提示新消息', async () => {
   vi.useFakeTimers()
   vi.stubGlobal('EventSource', TestStream)
   useReader.setState({
     filters: { q: 'AI', state: 'favorite' },
-    feed: { items: [item], next: 'oldCursor', snapshot: 17, newCount: 0 },
+    feed: { items: [item, { ...item, id: 'expired' }], next: 'oldCursor', snapshot: 17, newCount: 0 },
+    selection: { ...item, id: 'expired' },
   })
+  vi.spyOn(api, 'missingMessages').mockResolvedValue(['expired'])
   vi.spyOn(api, 'health').mockResolvedValue({ ok: true })
   vi.spyOn(api, 'jobs').mockResolvedValue({ items: [] })
   vi.spyOn(api, 'topics').mockResolvedValue({ items: [], revision: 'abc' })
@@ -70,6 +88,7 @@ it('后台重启后即使 SSE 已永久关闭也能重连，保留分页，按�
     streams[1]?.onopen?.()
     await vi.advanceTimersByTimeAsync(0)
     expect(useReader.getState().status).toBe('connected')
+    expect(useReader.getState().selection).toBeUndefined()
     expect(useReader.getState().feed).toEqual({ items: [item], next: 'oldCursor', snapshot: 17, newCount: 2 })
   } finally {
     stop()

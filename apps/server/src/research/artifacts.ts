@@ -6,6 +6,7 @@ import {
   readFileSync,
   readdirSync,
   renameSync,
+  unlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { join } from 'node:path'
@@ -122,6 +123,37 @@ export class Reports {
       return { ...report, changed: row.hash !== report.hash }
     } catch {
       throw missing(row.path)
+    }
+  }
+
+  remove(id: string, hash: string) {
+    const row = this.lookup(id)
+    if (!row) throw missing(id)
+    const file = this.safePath(row.path)
+    const present = lstatSync(file, { throwIfNoEntry: false })
+    if (present && this.read(id).hash !== hash)
+      throw Object.assign(new Error('报告已变动，请刷新后重新选择'), {
+        statusCode: 409,
+      })
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      this.db.prepare('DELETE FROM artifacts WHERE id=?').run(id)
+      const next = this.db
+        .prepare(
+          'SELECT id FROM artifacts WHERE jobId=? AND messageId=? AND revision=? ORDER BY version DESC LIMIT 1',
+        )
+        .get(row.jobId, row.messageId, row.revision)
+      this.db
+        .prepare(
+          `UPDATE jobs SET payload=json_patch(payload,json_object('artifactId',?))
+        WHERE id=? AND json_extract(payload,'$.artifactId')=?`,
+        )
+        .run(next?.id ?? null, row.jobId, id)
+      if (present) unlinkSync(file)
+      this.db.exec('COMMIT')
+    } catch (e) {
+      this.db.exec('ROLLBACK')
+      throw e
     }
   }
 
