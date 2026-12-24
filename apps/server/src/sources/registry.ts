@@ -50,6 +50,17 @@ export function parseSource(value: unknown): Source {
   }
 }
 
+// 旧配置可含同一栏目的多个来源。保留历史 ID，优先使用已启用的采集游标。
+export function primaryChannels(items: Source[]) {
+  const primary = new Map<string, Source>()
+  for (const item of items) {
+    if (item.type !== 'hithink') continue
+    const saved = primary.get(item.channel!)
+    if (!saved || (!saved.enabled && item.enabled)) primary.set(item.channel!, item)
+  }
+  return primary
+}
+
 export function signature({ type, url, selectors, channel }: Source) {
   return createHash('sha256')
     .update(JSON.stringify([type, url, selectors, channel]))

@@ -6,6 +6,8 @@ import {
   Bookmark,
   BookOpen,
   ChevronUp,
+  ChevronDown,
+  ChevronRight,
   Globe2,
   Inbox,
   Link2,
@@ -25,6 +27,7 @@ import { Capture } from './Capture'
 import { Settings } from './Settings'
 import { Online, Workspace } from './Research'
 import { Tasks } from './Tasks'
+import { hithinkChannels } from '@xflow/contracts'
 import s from './App.module.less'
 
 const states = [
@@ -35,6 +38,8 @@ const states = [
 const actions = { verify: '验证', expand: '拓展', research: '研究' }
 function Navigation() {
   const { filters, topics, sources, status, tasks } = useReader()
+  const [expanded, setExpanded] = useState(true)
+  const flashes = sources?.items.filter((item) => item.type === 'hithink') ?? []
   const navigate = (next: Filters) => {
     show()
     void load(next)
@@ -92,12 +97,19 @@ function Navigation() {
             <Settings2 size={16} />
           </button>
         </div>
-        {[{ id: 'manual', name: '手动收录', error: '' }, ...(sources?.items ?? [])].map((source) => (
+        {[
+          { id: 'manual', name: '手动收录', error: '' },
+          ...(sources?.items.filter((item) => item.type !== 'hithink') ?? []),
+        ].map((source) => (
           <button
             key={source.id}
             className={!tasks && filters.sourceId === source.id ? s.current : ''}
             onClick={() =>
-              navigate({ ...filters, sourceId: filters.sourceId === source.id ? undefined : source.id })
+              navigate({
+                ...filters,
+                provider: undefined,
+                sourceId: filters.sourceId === source.id ? undefined : source.id,
+              })
             }
           >
             {source.id === 'manual' ? <Link2 size={17} /> : <Rss size={17} />}
@@ -105,6 +117,54 @@ function Navigation() {
             {source.error && <i title={source.error} style={{ background: '#c04836' }} />}
           </button>
         ))}
+        {flashes.length > 0 && (
+          <>
+            <div className={s.channelGroup}>
+              <button
+                className={!tasks && filters.provider ? s.current : ''}
+                onClick={() =>
+                  navigate({
+                    ...filters,
+                    sourceId: undefined,
+                    provider: filters.provider ? undefined : 'hithink',
+                  })
+                }
+              >
+                <Rss size={17} />
+                <span>同花顺快讯</span>
+              </button>
+              <button
+                aria-label={expanded ? '收起同花顺' : '展开同花顺'}
+                aria-expanded={expanded}
+                onClick={() => setExpanded(!expanded)}
+              >
+                {expanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+              </button>
+            </div>
+            {expanded && (
+              <div className={s.channels}>
+                {flashes
+                  .filter((item) => item.enabled)
+                  .map((item) => (
+                    <button
+                      key={item.id}
+                      className={!tasks && filters.sourceId === item.id ? s.current : ''}
+                      onClick={() =>
+                        navigate({
+                          ...filters,
+                          provider: undefined,
+                          sourceId: filters.sourceId === item.id ? undefined : item.id,
+                        })
+                      }
+                    >
+                      {hithinkChannels[item.channel!]}
+                      {item.error && <i title={item.error} style={{ background: '#c04836' }} />}
+                    </button>
+                  ))}
+              </div>
+            )}
+          </>
+        )}
         <button onClick={() => show('newSource')}>
           <Plus size={17} />
           添加来源
@@ -267,6 +327,7 @@ function Timeline() {
   }, [filters])
   const chips = [
     ['q', filters.q],
+    ['provider', filters.provider && '同花顺快讯'],
     ['topic', topics?.items.find((t) => t.id === filters.topic)?.name || filters.topic],
     [
       'sourceId',

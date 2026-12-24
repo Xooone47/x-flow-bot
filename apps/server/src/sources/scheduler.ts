@@ -2,9 +2,9 @@ import type { Source, SourceStatus } from '@xflow/contracts'
 import type { Context } from '../context'
 import { cleanMessages } from '../messages/retention'
 import { hithinkKey } from './credentials'
-import { signature } from './registry'
+import { primaryChannels, signature } from './registry'
 import { SourceError } from './public-http'
-import { refresh, retry, type Run } from './refresh'
+import { refresh, retry, ScheduleCancelled, type Run } from './refresh'
 import { HithinkBudget } from './hithink-budget'
 
 export class Scheduler {
@@ -44,15 +44,16 @@ export class Scheduler {
     return row ? JSON.parse(String(row.state)) : {}
   }
 
-  status(source: Source): SourceStatus {
+  status(source: Source, groupEnabled = true): SourceStatus {
     const { lastSuccess, added, gap, error, paused, retryAt } = this.run(source)
     const hithink = source.type === 'hithink'
     const configured = !hithink || Boolean(hithinkKey())
-    const schedule = configured && (!hithink || (Boolean(source.confirmed) && this.hasPreview(source)))
+    const previewed = hithink && this.hasPreview(source)
+    const schedule = configured && (!hithink || (Boolean(source.confirmed) && previewed))
     const next = retryAt ?? (lastSuccess ? Date.parse(lastSuccess) + source.interval * 60000 : Date.now())
     const blocked = hithink ? this.budget.status().blockedUntil : undefined
     const nextRun =
-      source.enabled && !paused && schedule
+      source.enabled && (!hithink || groupEnabled) && !paused && schedule
         ? new Date(Math.max(next, blocked ? Date.parse(blocked) : 0)).toISOString()
         : undefined
     const capabilities = {
@@ -66,6 +67,7 @@ export class Scheduler {
     }
     return {
       ...source,
+      previewed,
       configured,
       lastSuccess,
       added,
@@ -76,24 +78,25 @@ export class Scheduler {
     }
   }
 
-  refresh(source: Source) {
+  refresh(source: Source, scheduled = false) {
     if (source.type === 'hithink' && !hithinkKey())
       return Promise.reject(new SourceError('同花顺凭据未配置', 'pause'))
     const active = this.active.get(source.id)
     if (active) return active
-    const task = this.execute(source).finally(() => this.active.delete(source.id))
+    const task = this.execute(source, scheduled).finally(() => this.active.delete(source.id))
     this.active.set(source.id, task)
     return task
   }
 
-  private async execute(source: Source) {
+  private async execute(source: Source, scheduled: boolean) {
     const previous = this.run(source)
     let run: Run
     let failure: SourceError | undefined
     try {
-      run = await refresh(this.ctx, source, previous, this.budget)
+      run = await refresh(this.ctx, source, previous, this.budget, scheduled)
       if (source.type === 'hithink' && !this.hasPreview(source)) this.recordPreview(source)
     } catch (error) {
+      if (error instanceof ScheduleCancelled) return { added: 0 }
       failure = error instanceof SourceError ? error : new SourceError('采集或保存失败，请检查来源及数据目录')
       run = retry(previous, failure)
     }
@@ -110,12 +113,14 @@ export class Scheduler {
       this.nextCleanup = Date.now() + 3600000
       cleanMessages(this.ctx)
     }
-    const { items } = this.ctx.config<Source>('sources')
+    const { items, group } = this.ctx.config<Source>('sources')
+    const primary = primaryChannels(items)
     const due = items.filter((source) => {
-      const { nextRun } = this.status(source)
+      if (source.type === 'hithink' && primary.get(source.channel!) !== source) return false
+      const { nextRun } = this.status(source, group?.enabled)
       return nextRun && Date.parse(nextRun) <= Date.now()
     })
-    await Promise.allSettled(due.map((source) => this.refresh(source)))
+    await Promise.allSettled(due.map((source) => this.refresh(source, true)))
   }
 
   async stop() {

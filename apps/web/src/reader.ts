@@ -15,6 +15,7 @@ export type Filters = {
   q?: string
   topic?: string
   sourceId?: string
+  provider?: 'hithink'
   state?: 'favorite' | 'priority'
   from?: string
   to?: string

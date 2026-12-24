@@ -23,6 +23,24 @@ export interface Message extends Entry {
 }
 export type Topic = { id: string; name: string; keywords: string[] }
 export type Config<T> = { items: T[]; revision: string; error?: string }
+export const hithinkChannels: Record<string, string> = {
+  '21103': 'A 股',
+  '21105': '港股',
+  '21107': '美股',
+  '21111': '异动',
+  '33775': '期货',
+  '34843': '公告',
+}
+export type HithinkGroup = {
+  enabled: boolean
+  filter: { enabled: boolean; excludedTags: string[] }
+}
+export type HithinkDraft = HithinkGroup & {
+  interval: number
+  channels: string[]
+  confirmed: boolean
+}
+export type RecentFlash = { title: string; tags: string[]; sortTime: string }
 export type Page = { items: Message[]; next?: string; snapshot: number; newCount: number }
 export interface Source {
   id: string
@@ -42,6 +60,7 @@ export interface SourceStatus extends Source {
   added?: number
   gap?: string
   configured?: boolean
+  previewed?: boolean
   capabilities?: {
     preview: boolean
     refresh: boolean
@@ -53,6 +72,7 @@ export interface SourceStatus extends Source {
   }
 }
 export type SourcesConfig = Config<SourceStatus> & {
+  group?: HithinkGroup
   hithink: { used: number; limit: number; blockedUntil?: string; daily: boolean }
 }
 export type Settings = {

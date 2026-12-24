@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { Source } from '@xflow/contracts'
+import type { Source, SourceStatus } from '@xflow/contracts'
 import { openStorage } from '../../apps/server/src/storage/database'
 import { parseSource } from '../../apps/server/src/sources/registry'
 import { SourceError } from '../../apps/server/src/sources/public-http'
@@ -58,6 +58,192 @@ afterEach(() => {
   vi.unstubAllGlobals()
   vi.unstubAllEnvs()
   vi.resetAllMocks()
+})
+
+it('暂停定时采集后丢弃在途结果，取消排队请求且不计额度，手动刷新仍可用', async () => {
+  vi.stubEnv('HITHINK_FINANCE_API_KEY', 'test')
+  const us = { ...flash, confirmed: true }
+  const hk = { ...us, id: 'hk', channel: '21105' }
+  const scheduler = setup([us, hk])
+  scheduler.recordPreview(us)
+  scheduler.recordPreview(hk)
+  const request = vi.fn(async () => {
+    const config = ctx.config<Source>('sources')
+    ctx.saveConfig('sources', {
+      ...config,
+      group: { enabled: false, filter: { enabled: false, excludedTags: [] } },
+    })
+    vi.advanceTimersByTime(1200)
+    const item = {
+      id: '1',
+      seq: '2',
+      title: '消息',
+      tags: [],
+      summary: null,
+      create_time_ms: start,
+      update_time_ms: start,
+      encoded_url: 'https://news.example.org/1',
+    }
+    return Response.json({ code: 0, data: { items: [item] } })
+  })
+  vi.stubGlobal('fetch', request)
+  await scheduler.tick()
+  expect(request).toHaveBeenCalledTimes(1)
+  expect(scheduler.budget.status().used).toBe(1)
+  expect(ctx.list({}).items).toEqual([])
+  for (const item of [us, hk]) {
+    expect(ctx.cursor(item.id)).toBeUndefined()
+    expect(scheduler.status(item).error).toBeUndefined()
+    expect(scheduler.status(item).lastSuccess).toBeUndefined()
+  }
+  expect(await scheduler.refresh(us)).toEqual({ added: 1 })
+})
+
+it('保存过滤时只保留一个已启用的同栏目来源，禁止单独创建重复栏目', async () => {
+  const us = { ...flash, confirmed: true }
+  const scheduler = setup([{ ...us, id: 'old', enabled: false }, us, { ...us, id: 'duplicate' }])
+  scheduler.recordPreview(us)
+  const app = Fastify()
+  registerSources(app, ctx, false)
+  const payload = {
+    revision: ctx.config('sources').revision,
+    enabled: true,
+    confirmed: true,
+    interval: 10,
+    channels: ['21107'],
+    filter: { enabled: true, excludedTags: ['公告'] },
+  }
+  const saved = await app.inject({ method: 'PUT', url: '/api/sources/hithink/group', payload })
+  expect(saved.statusCode).toBe(200)
+  const items = ctx.config<Source>('sources').items
+  expect(items.filter((item) => item.enabled).map((item) => item.id)).toEqual([us.id])
+  const duplicate = await app.inject({
+    method: 'PUT',
+    url: '/api/sources/new',
+    payload: { source: { ...us, id: 'new' }, revision: saved.json().revision },
+  })
+  expect(duplicate.statusCode).toBeGreaterThanOrEqual(400)
+  const paused = await app.inject({
+    method: 'PUT',
+    url: '/api/sources/hithink/group',
+    payload: { ...payload, enabled: false, channels: [], revision: saved.json().revision },
+  })
+  const resumed = await app.inject({
+    method: 'PUT',
+    url: '/api/sources/hithink/group',
+    payload: { ...payload, revision: paused.json().revision },
+  })
+  expect(resumed.json().items).toMatchObject([{ id: us.id, enabled: true }])
+  await app.close()
+})
+
+it('跨栏目合并标签用于预览、过滤和新增计数，保留收藏和其他来源', async () => {
+  const entry = { externalId: '1', title: '降息', metadata: { provider: 'hithink' } }
+  const { ids } = ctx.ingest('us', '美股', [{ ...entry, tags: ['美股'] }])
+  ctx.ingest('hk', '港股', [{ ...entry, tags: ['公告', '美股'] }])
+  ctx.ingest('rss', '新闻', [{ externalId: '1', title: '降息', tags: ['公告'] }])
+  ctx.saveConfig('sources', {
+    ...ctx.config('sources'),
+    group: { enabled: true, filter: { enabled: true, excludedTags: ['公告'] } },
+  })
+  const app = Fastify()
+  registerSources(app, ctx, false)
+  const preview = (await app.inject('/api/sources/hithink/recent')).json()
+  expect(preview).toHaveLength(1)
+  expect(preview[0].tags.sort()).toEqual(['公告', '美股'])
+  expect(ctx.list({ sourceId: 'hk' }).items).toEqual([])
+  expect(ctx.list({ state: 'priority' }).items).toEqual([])
+  expect(ctx.list({ snapshot: 0 }).newCount).toBe(1)
+  expect(ctx.list({}).items).toMatchObject([{ sourceId: 'rss' }])
+  ctx.state(ids[0], { favorite: true })
+  expect(ctx.list({ state: 'favorite' }).items).toMatchObject([{ id: ids[0] }])
+  await app.close()
+})
+
+it('统一保存同花顺订阅、间隔与过滤，保留跨栏目收藏和游标', async () => {
+  vi.stubEnv('HITHINK_FINANCE_API_KEY', 'test')
+  const us = { ...flash, confirmed: true }
+  const hk = { ...us, id: 'hk', channel: '21105' }
+  const scheduler = setup([source, us, hk])
+  scheduler.recordPreview(us)
+  scheduler.recordPreview(hk)
+  const app = Fastify()
+  registerSources(app, ctx, false)
+  const entry = {
+    title: '降息公告',
+    tags: ['公告', '财经'],
+    externalId: '1',
+    metadata: { provider: 'hithink' },
+  }
+  const { ids } = ctx.ingest(
+    us.id,
+    us.name,
+    [entry, { ...entry, externalId: '2', tags: ['公告解读'] }],
+    'saved',
+  )
+  ctx.ingest(hk.id, hk.name, [entry])
+  ctx.ingest('manual', '手动', [{ title: '公告', tags: ['公告'] }])
+  const revision = ctx.config('sources').revision
+  const payload = {
+    revision,
+    enabled: false,
+    interval: 15,
+    channels: ['21107', '21105'],
+    confirmed: true,
+    filter: { enabled: true, excludedTags: ['公告'] },
+  }
+  const save = (data: typeof payload) =>
+    app.inject({
+      method: 'PUT',
+      url: '/api/sources/hithink/group',
+      payload: data,
+    })
+  const result = await save(payload)
+  expect(result.statusCode).toBe(200)
+  const paused: SourceStatus[] = result.json().items.slice(1)
+  expect(paused.every((item) => item.enabled && !item.nextRun)).toBe(true)
+  expect(result.json().items.map((i: Source) => i.interval)).toEqual([30, 15, 15])
+  expect((await save(payload)).statusCode).toBe(409)
+  expect(ctx.cursor(us.id)).toBe('saved')
+  expect(ctx.list({}).items).toHaveLength(2)
+  expect(ctx.list({ provider: 'hithink', q: '公告', snapshot: 0 }).newCount).toBe(1)
+  expect(ctx.list({ state: 'priority', sourceId: 'hk' }).items).toHaveLength(0)
+  const preview = await app.inject('/api/sources/hithink/recent')
+  expect(preview.json()).toHaveLength(2)
+  ctx.state(ids[0], { favorite: true })
+  expect(ctx.list({ state: 'favorite' }).items).toHaveLength(1)
+  const resumed = await save({
+    ...payload,
+    revision: result.json().revision,
+    enabled: true,
+    filter: { ...payload.filter, enabled: false },
+  })
+  expect(resumed.statusCode).toBe(200)
+  expect(resumed.json().items[1].nextRun).toBeDefined()
+  expect(ctx.list({ sourceId: 'hk' }).items).toMatchObject([{ id: ids[0], favorite: true }])
+  const changed = await save({
+    ...payload,
+    enabled: true,
+    revision: resumed.json().revision,
+    channels: ['21105'],
+  })
+  expect(changed.json().items.map((item: Source) => item.enabled)).toEqual([true, false, true])
+  const invalid = await save({
+    ...payload,
+    enabled: true,
+    revision: changed.json().revision,
+    channels: ['21103'],
+  })
+  expect(invalid.json().message).toContain('请先试读')
+  expect(ctx.config('sources').revision).toBe(changed.json().revision)
+  const removed = await app.inject({
+    method: 'DELETE',
+    url: '/api/sources/hithink/group?revision=' + changed.json().revision,
+  })
+  expect(removed.json().items.map((item: Source) => item.id)).toEqual([source.id])
+  expect(ctx.config('sources').group).toBeUndefined()
+  expect(ctx.list({ sourceId: 'hk' }).items).toMatchObject([{ id: ids[0], favorite: true }])
+  await app.close()
 })
 
 it('启动和每小时清理超过 72 小时的消息，保留跨栏目收藏直到取消收藏', async () => {

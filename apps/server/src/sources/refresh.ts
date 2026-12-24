@@ -29,15 +29,34 @@ export function retry(run: Run, error: SourceError): Run {
   }
 }
 
+export class ScheduleCancelled extends Error {}
+
 export async function refresh(
   ctx: Context,
   source: Source,
   previous: Run,
   budget: HithinkBudget,
+  scheduled: boolean,
 ): Promise<Run> {
   const fetchBatch = () => collect(source, ctx.cursor(source.id))
-  const batch = await (source.type === 'hithink' ? budget.run(fetchBatch) : fetchBatch())
-  const current = ctx.config<Source>('sources').items.find((item) => item.id === source.id)
+  function currentSource() {
+    const { items, group } = ctx.config<Source>('sources')
+    const current = items.find((item) => item.id === source.id)
+    if (
+      scheduled &&
+      source.type === 'hithink' &&
+      (group?.enabled === false ||
+        !current?.enabled ||
+        !current.confirmed ||
+        signature(current) !== signature(source))
+    )
+      throw new ScheduleCancelled()
+    return current
+  }
+  const batch = await (source.type === 'hithink'
+    ? budget.run(fetchBatch, scheduled ? currentSource : undefined)
+    : fetchBatch())
+  const current = currentSource()
   if (!current || signature(current) !== signature(source) || (source.enabled && !current.enabled)) {
     throw new SourceError('来源已停用、删除或修改，本批次未保存')
   }

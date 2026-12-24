@@ -4,6 +4,8 @@ import type {
   Artifact,
   Config,
   Entry,
+  HithinkDraft,
+  RecentFlash,
   Job,
   JobInput,
   Message,
@@ -43,6 +45,14 @@ export const api = {
   topics: () => request<Config<Topic>>('/topics'),
   saveTopics: (config: Config<Topic>) => request<Config<Topic>>('/topics', 'PUT', config),
   sources: () => request<SourcesConfig>('/sources'),
+  recentFlashes: () => request<RecentFlash[]>('/sources/hithink/recent'),
+  saveGroup: (draft: HithinkDraft, revision: string) =>
+    request<SourcesConfig>('/sources/hithink/group', 'PUT', {
+      ...draft,
+      revision,
+    }),
+  removeGroup: (revision: string) =>
+    request<SourcesConfig>('/sources/hithink/group?revision=' + encodeURIComponent(revision), 'DELETE'),
   saveSource: (source: Source, revision: string) =>
     request<SourcesConfig>('/sources/' + source.id, 'PUT', { source, revision }),
   removeSource: (id: string, revision: string) =>

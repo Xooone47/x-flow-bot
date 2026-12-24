@@ -1,5 +1,7 @@
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
-import type { Config, Message, Page, Topic } from '@xflow/contracts'
+import type { Message, Page, Topic, RecentFlash } from '@xflow/contracts'
+import type { Context } from '../context'
+import { retentionCutoff } from './retention'
 import { z } from 'zod'
 
 // 阅读时应用当前规则，避免修改历史快讯的正文修订和研究关联。
@@ -13,6 +15,7 @@ export const query = z.object({
   q: z.string().max(512).optional(),
   state: z.enum(['favorite', 'all', 'priority']).optional(),
   sourceId: z.string().optional(),
+  provider: z.literal('hithink').optional(),
   topic: z.string().optional(),
   from: z.string().datetime({ offset: true }).optional(),
   to: z.string().datetime({ offset: true }).optional(),
@@ -20,7 +23,29 @@ export const query = z.object({
   snapshot: z.coerce.number().int().nonnegative().optional(),
 })
 export const statePatch = z.object({ favorite: z.boolean() }).strict()
-export function queries(db: DatabaseSync, config: <T>(k: 'topics') => Config<T>) {
+const hithink = "json_extract(messages.entry,'$.metadata.provider')='hithink'"
+const sameFlash =
+  "sibling.identity=messages.identity AND json_extract(sibling.entry,'$.metadata.provider')='hithink'"
+const firstFlash = `NOT EXISTS (SELECT 1 FROM messages sibling WHERE ${sameFlash} AND sibling.seq<messages.seq)`
+const flashTags = `SELECT tag.value FROM messages sibling, json_each(sibling.entry,'$.tags') tag
+  WHERE ${sameFlash}`
+
+export function recentFlashes(db: DatabaseSync): RecentFlash[] {
+  const rows = db
+    .prepare(
+      `SELECT json_extract(entry,'$.title') title,
+        (SELECT json_group_array(DISTINCT value) FROM (${flashTags})) tags,sortTime
+    FROM messages WHERE ${hithink} AND ${firstFlash} AND sortTime>=? ORDER BY sortTime DESC`,
+    )
+    .all(retentionCutoff())
+  return rows.map((row) => ({
+    title: String(row.title),
+    tags: JSON.parse(String(row.tags)),
+    sortTime: String(row.sortTime),
+  }))
+}
+
+export function queries(db: DatabaseSync, config: Context['config']) {
   const matches = (value: string, word: string) => {
     const text = value.replace(/https?:\/\/\S+/g, '')
     if (word.toLowerCase() === 'ai') return /(?:^|[^a-z])(?:open)?ai(?:[^a-z]|$)/.test(text)
@@ -67,13 +92,15 @@ export function queries(db: DatabaseSync, config: <T>(k: 'topics') => Config<T>)
     const f = query.parse(input)
     const topics = config<Topic>('topics').items
     // 同花顺的同一篇快讯可进多个栏目。保留每条采集记录，收藏和研究都挂在最早收录的消息上。
-    const hithink = "json_extract(messages.entry,'$.metadata.provider')='hithink'"
-    const sameFlash =
-      "sibling.identity=messages.identity AND json_extract(sibling.entry,'$.metadata.provider')='hithink'"
-    const where = [
-      `(NOT coalesce(${hithink},0) OR NOT EXISTS (SELECT 1 FROM messages sibling WHERE ${sameFlash} AND sibling.seq<messages.seq))`,
-    ]
+    const where = [`(NOT coalesce(${hithink},0) OR ${firstFlash})`]
     const args: (string | number)[] = []
+    if (f.provider) where.push(hithink)
+    const filter = config('sources').group?.filter
+    if (f.state !== 'favorite' && filter?.enabled && filter.excludedTags.length) {
+      where.push(`(NOT coalesce(${hithink},0) OR NOT EXISTS (
+        ${flashTags} AND tag.value IN (SELECT value FROM json_each(?))))`)
+      args.push(JSON.stringify(filter.excludedTags))
+    }
     if (f.state === 'priority')
       where.push(`${hithink} AND priorityReason(json_extract(entry,'$.title')) IS NOT NULL`)
     if (f.state === 'favorite') where.push('favorite=1')

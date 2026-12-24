@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite'
-import type { Entry, Message, Notice, Config, JobInput } from '@xflow/contracts'
+import type { Entry, Message, Notice, Config, JobInput, HithinkGroup } from '@xflow/contracts'
+export type StoredConfig<T> = Config<T> & { group?: HithinkGroup }
 export type RunnerInput = {
   jobId?: string
   onStart?: () => void
@@ -13,8 +14,8 @@ export type Context = {
   dir: string
   db: DatabaseSync
   notify: (event: Notice) => void
-  config: <T>(name: 'topics' | 'sources') => Config<T>
-  saveConfig: <T>(name: 'topics' | 'sources', config: Config<T>) => Config<T>
+  config: <T>(name: 'topics' | 'sources') => StoredConfig<T>
+  saveConfig: <T>(name: 'topics' | 'sources', config: StoredConfig<T>) => StoredConfig<T>
   message: (id: string) => Message
   ingest: (
     sourceId: string,

@@ -2,7 +2,16 @@ import { mkdirSync, readFileSync, existsSync, writeFileSync, renameSync } from '
 import { join } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import type { Topic, Config } from '@xflow/contracts'
+import type { Topic } from '@xflow/contracts'
+import type { StoredConfig } from '../context'
+
+export const groupSchema = z.object({
+  enabled: z.boolean(),
+  filter: z.object({
+    enabled: z.boolean(),
+    excludedTags: z.array(z.string().min(1).max(200)).max(100),
+  }),
+})
 
 const topics: Topic[] = [
   { id: 'ai', name: 'AI', keywords: ['AI', '大模型', 'LLM', 'GPT', '机器学习', 'Claude'] },
@@ -25,51 +34,66 @@ export function configs(dir: string, parseSource: (x: unknown) => unknown) {
   type Key = 'topics' | 'sources'
   const path = (key: Key) => join(root, key === 'topics' ? 'keywords.json' : 'sources.json')
   function validate(key: Key, value: unknown) {
+    const data =
+      key === 'sources' && !Array.isArray(value)
+        ? z
+            .object({
+              items: z.array(z.unknown()),
+              group: groupSchema.optional(),
+            })
+            .parse(value)
+        : { items: value, group: undefined }
     const items = z
       .array(z.unknown())
       .max(500)
-      .parse(value)
+      .parse(data.items)
       .map((x) => (key === 'topics' ? topic.parse(x) : parseSource(x)))
     if (new Set(items.map((x) => (x as { id: string }).id)).size !== items.length) throw Error('配置 ID 重复')
-    return items
+    return { items, group: data.group }
   }
   for (const key of ['topics', 'sources'] as const) {
     if (!existsSync(path(key)) && !existsSync(path(key) + '.valid'))
       atomic(path(key), JSON.stringify(key === 'topics' ? topics : [], null, 2))
   }
-  function config<T>(key: Key): Config<T> {
+  function serialize(data: { items: unknown[]; group?: unknown }, space?: number) {
+    return JSON.stringify(data.group ? data : data.items, null, space)
+  }
+  function config<T>(key: Key): StoredConfig<T> {
     const file = path(key)
     const raw = existsSync(file) ? readFileSync(file, 'utf8') : ''
     const revision = createHash('sha256').update(raw).digest('hex')
     try {
-      const items = validate(key, JSON.parse(raw)) as T[]
-      const valid = JSON.stringify(items)
+      const data = validate(key, JSON.parse(raw))
+      const valid = serialize(data)
       if (!existsSync(file + '.valid') || readFileSync(file + '.valid', 'utf8') !== valid)
         atomic(file + '.valid', valid)
-      return { revision, items }
+      return { revision, items: data.items as T[], group: data.group }
     } catch {
-      let items: T[] = []
+      let data: ReturnType<typeof validate> = { items: [], group: undefined }
       try {
-        items = validate(key, JSON.parse(readFileSync(file + '.valid', 'utf8'))) as T[]
+        data = validate(key, JSON.parse(readFileSync(file + '.valid', 'utf8')))
       } catch {
         /* no usable version */
       }
       return {
         revision,
-        items,
+        items: data.items as T[],
+        group: data.group,
         error:
           '配置损坏或无法写入，已回退到最近有效规则，请检查 ' +
           (key === 'topics' ? 'keywords.json' : 'sources.json'),
       }
     }
   }
-  function saveConfig<T>(key: Key, next: Config<T>): Config<T> {
+  function saveConfig<T>(key: Key, next: StoredConfig<T>): StoredConfig<T> {
     const current = config(key)
     if (current.revision !== next.revision)
-      throw Object.assign(Error('配置已变更，请刷新后再保存'), { statusCode: 409 })
-    const items = validate(key, next.items)
+      throw Object.assign(Error('配置已变更，请刷新后再保存'), {
+        statusCode: 409,
+      })
+    const data = validate(key, key === 'sources' ? { items: next.items, group: next.group } : next.items)
     if (current.error && existsSync(path(key))) renameSync(path(key), path(key) + '.invalid-' + Date.now())
-    atomic(path(key), JSON.stringify(items, null, 2))
+    atomic(path(key), serialize(data, 2))
     return config<T>(key)
   }
   return { config, saveConfig }

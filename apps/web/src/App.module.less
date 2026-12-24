@@ -689,3 +689,49 @@
     padding: 0 8px;
   }
 }
+.rail .channelGroup {
+  display: flex;
+  align-items: center;
+  button:first-child {
+    flex: 1;
+    min-width: 0;
+    padding-right: 4px;
+  }
+  button:last-child {
+    width: 32px;
+    padding: 10px 8px;
+  }
+}
+.rail .channels {
+  margin-left: 22px;
+  border-left: 1px solid #dae1ec;
+  padding-left: 8px;
+  button {
+    padding: 6px 13px;
+  }
+}
+.flashRow {
+  display: grid;
+  grid-template-columns: 1fr 1.35fr 0.75fr 1.35fr 24px;
+  gap: 4px;
+  align-items: center;
+  font-size: 13px;
+  text-align: center;
+  > :first-child {
+    text-align: left;
+  }
+}
+.flashSection {
+  border-top: 1px solid @border;
+  padding-top: 14px;
+}
+.flashPreview {
+  max-height: 220px;
+  overflow: auto;
+  padding: 0 12px;
+  background: #f7f9fc;
+  border-radius: 8px;
+  p {
+    margin: 10px 0;
+  }
+}

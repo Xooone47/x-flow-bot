@@ -28,17 +28,10 @@ import { EntryView, ErrorNote, Field } from './Common'
 import { formatTime, splitTerms } from './reader'
 import { load, show, useReader } from './store'
 import { Report } from './Report'
+import { HithinkSettings } from './HithinkSettings'
 import s from './App.module.less'
 
 const sourceTypes = { rss: 'RSS / Atom', html: '固定网站', hithink: '同花顺快讯' }
-const channels = {
-  '21103': 'A 股',
-  '34843': '公告',
-  '33775': '期货',
-  '21111': '异动',
-  '21105': '港股',
-  '21107': '美股',
-}
 const selectors = { item: '列表项', title: '标题', link: '链接', time: '日期', content: '正文' }
 const options = (data: Record<string, string>) =>
   Object.entries(data).map(([value, label]) => ({ value, label }))
@@ -48,8 +41,8 @@ function emptySource(type: Source['type'] = 'rss'): Source {
     type,
     name: '',
     enabled: false,
-    interval: type === 'html' ? 60 : type === 'hithink' ? 10 : 30,
-    ...(type === 'hithink' ? { channel: '21103', confirmed: false } : { url: '' }),
+    interval: type === 'html' ? 60 : 30,
+    url: '',
     ...(type === 'html' ? { selectors: { item: '', title: '', link: '' } } : {}),
   }
 }
@@ -61,19 +54,25 @@ function sourceConfig({
   interval,
   enabled,
   selectors,
-  channel,
-  confirmed,
 }: Source): Source {
-  return { id, type, name, url, interval, enabled, selectors, channel, confirmed }
+  return { id, type, name, url, interval, enabled, selectors }
 }
-function SourceForm({ initial, revision, back }: { initial?: Source; revision: string; back: () => void }) {
+function SourceForm({
+  initial,
+  config,
+  back,
+}: {
+  initial?: Source
+  config: SourcesConfig
+  back: () => void
+}) {
   const [source, setSource] = useState(() => (initial ? sourceConfig(initial) : emptySource()))
-  const [base] = useState(revision)
+  const [base] = useState(config.revision)
   const [sample, setSample] = useState<Entry[]>()
   const { busy, error, run } = useAction()
   const change = (patch: Partial<Source>) => {
     setSource({ ...source, ...patch })
-    if ('url' in patch || 'channel' in patch || 'selectors' in patch) setSample(undefined)
+    if ('url' in patch || 'selectors' in patch) setSample(undefined)
   }
   const save = (enabled: boolean) =>
     run(async () => {
@@ -106,83 +105,82 @@ function SourceForm({ initial, revision, back }: { initial?: Source; revision: s
           }}
         />
       </Field>
-      <Field label="来源名称">
-        <Input aria-label="来源名称" value={source.name} onChange={(e) => change({ name: e.target.value })} />
-      </Field>
       {source.type === 'hithink' ? (
+        <HithinkSettings config={config} back={back} />
+      ) : (
         <>
-          <Field label="快讯栏目">
-            <Select
-              options={options(channels)}
-              value={source.channel}
-              onChange={(channel) => change({ channel })}
+          <Field label="来源名称">
+            <Input
+              aria-label="来源名称"
+              value={source.name}
+              onChange={(e) => change({ name: e.target.value })}
             />
           </Field>
-          <small>后台从项目 .env 读取 HITHINK_FINANCE_API_KEY。试读、刷新和读取全文共用每日预算。</small>
-          <Checkbox checked={source.confirmed} onChange={(e) => change({ confirmed: e.target.checked })}>
-            允许按所设频率定时采集，实际额度以同花顺账户为准
-          </Checkbox>
+          <Field label="来源地址">
+            <Input
+              aria-label="来源地址"
+              placeholder="https://"
+              value={source.url}
+              onChange={(e) => change({ url: e.target.value.trim() })}
+            />
+          </Field>
+          {source.selectors && (
+            <>
+              <small>输入 CSS 选择器。标题、链接、日期和正文相对列表项提取。</small>
+              {(Object.keys(selectors) as (keyof typeof selectors)[]).map((key) => (
+                <Field key={key} label={selectors[key]}>
+                  <Input
+                    value={source.selectors?.[key]}
+                    placeholder={key === 'time' || key === 'content' ? '可选' : '必填'}
+                    onChange={(e) =>
+                      change({
+                        selectors: {
+                          ...source.selectors!,
+                          [key]: e.target.value || undefined,
+                        },
+                      })
+                    }
+                  />
+                </Field>
+              ))}
+            </>
+          )}
+          <Field label="采集间隔（分钟）">
+            <InputNumber
+              min={1}
+              precision={0}
+              value={source.interval}
+              onChange={(v) => v && change({ interval: v })}
+            />
+          </Field>
+          <ErrorNote error={error} />
+          <div className={s.wrap}>
+            <Button disabled={busy} onClick={preview}>
+              试读
+            </Button>
+            <Button disabled={busy} onClick={() => save(false)}>
+              保存并停用
+            </Button>
+            <Button
+              type="primary"
+              disabled={busy || (!initial && !sample?.length)}
+              onClick={() => save(true)}
+            >
+              保存并启用
+            </Button>
+            {busy && <Spin />}
+          </div>
+          {sample ? (
+            <>
+              <b>试读结果 · {sample.length} 条</b>
+              {sample.map((entry, i) => (
+                <EntryView key={i} entry={entry} />
+              ))}
+            </>
+          ) : (
+            <small>新增或修改地址及提取规则后，请先试读再启用。</small>
+          )}
         </>
-      ) : (
-        <Field label="来源地址">
-          <Input
-            aria-label="来源地址"
-            placeholder="https://"
-            value={source.url}
-            onChange={(e) => change({ url: e.target.value.trim() })}
-          />
-        </Field>
-      )}
-      {source.selectors && (
-        <>
-          <small>输入 CSS 选择器。标题、链接、日期和正文相对列表项提取。</small>
-          {(Object.keys(selectors) as (keyof typeof selectors)[]).map((key) => (
-            <Field key={key} label={selectors[key]}>
-              <Input
-                value={source.selectors?.[key]}
-                placeholder={key === 'time' || key === 'content' ? '可选' : '必填'}
-                onChange={(e) =>
-                  change({ selectors: { ...source.selectors!, [key]: e.target.value || undefined } })
-                }
-              />
-            </Field>
-          ))}
-        </>
-      )}
-      <Field label="采集间隔（分钟）">
-        <InputNumber
-          min={1}
-          precision={0}
-          value={source.interval}
-          onChange={(v) => v && change({ interval: v })}
-        />
-      </Field>
-      <ErrorNote error={error} />
-      <div className={s.wrap}>
-        <Button disabled={busy} onClick={preview}>
-          试读
-        </Button>
-        <Button disabled={busy} onClick={() => save(false)}>
-          保存并停用
-        </Button>
-        <Button
-          type="primary"
-          disabled={busy || (!initial && !sample?.length) || (source.type === 'hithink' && !source.confirmed)}
-          onClick={() => save(true)}
-        >
-          保存并启用
-        </Button>
-        {busy && <Spin />}
-      </div>
-      {sample ? (
-        <>
-          <b>试读结果 · {sample.length} 条</b>
-          {sample.map((entry, i) => (
-            <EntryView key={i} entry={entry} />
-          ))}
-        </>
-      ) : (
-        <small>新增或修改地址及提取规则后，请先试读再启用。</small>
       )}
     </div>
   )
@@ -190,124 +188,99 @@ function SourceForm({ initial, revision, back }: { initial?: Source; revision: s
 
 function Sources({ config }: { config: SourcesConfig }) {
   const ths = config.items.filter((item) => item.type === 'hithink')
-  const planned = ths
-    .filter((item) => item.enabled && item.confirmed)
-    .reduce((sum, item) => sum + Math.ceil(1440 / item.interval), 0)
-  const quota = config.hithink
   const [edit, setEdit] = useState<SourceStatus | 'new' | undefined>(() =>
     useReader.getState().panel === 'newSource' ? 'new' : undefined,
   )
   const { busy, error, run } = useAction()
-  if (edit)
-    return (
-      <SourceForm
-        initial={edit === 'new' ? undefined : edit}
-        revision={config.revision}
-        back={() => {
-          setEdit(undefined)
-          show('sources')
-        }}
-      />
-    )
   return (
-    <div className={s.stack}>
-      <div className={s.row}>
-        <h3>消息源</h3>
-        <div className={s.grow} />
-        <Button type="primary" icon={<Plus size={16} />} onClick={() => setEdit('new')}>
-          添加来源
-        </Button>
-      </div>
-      <ErrorNote error={config.error || error} />
-      {ths.length > 0 && quota && (
-        <section className={s.box}>
-          <b>
-            同花顺 · 今日已请求 {quota.used} / {quota.limit} 次
-          </b>
-          <small>
-            按当前间隔，全天定时约 {planned}{' '}
-            次。试读、手动刷新、失败请求和首次读取全文也计入。北京时间零点重置本地计数，账户剩余额度请查看同花顺管理页。
-          </small>
-          {planned >= quota.limit && (
-            <Alert type="warning" message="定时请求可能用完本地预算，建议延长采集间隔。" />
-          )}
-          {quota.blockedUntil && (
-            <Alert
-              type="warning"
-              message={
-                (quota.daily ? '已达到日限' : '请求过快') + '，各栏目暂停至 ' + formatTime(quota.blockedUntil)
-              }
-            />
-          )}
-        </section>
+    <>
+      {edit && (
+        <SourceForm
+          initial={edit === 'new' ? undefined : edit}
+          config={config}
+          back={() => {
+            setEdit(undefined)
+            show('sources')
+          }}
+        />
       )}
-      <small>关闭网页后，本地后台会继续采集已启用的来源。删除来源会保留历史消息。</small>
-      {config.items.map((src) => (
-        <section className={s.box} key={src.id}>
-          <div className={s.row}>
-            <b>{src.name}</b>
-            <small>
-              {sourceTypes[src.type]} · {src.interval} 分钟
-            </small>
-            <div className={s.grow} />
-            <Switch
-              aria-label={'启停 ' + src.name}
-              disabled={busy || (!src.enabled && src.type === 'hithink' && !src.confirmed)}
-              checked={src.enabled}
-              onChange={(enabled) =>
-                run(async () => {
-                  useReader.setState({
-                    sources: await api.saveSource({ ...sourceConfig(src), enabled }, config.revision),
-                  })
-                })
-              }
-            />
-          </div>
-          {src.type === 'hithink' && (
-            <small>
-              {src.configured ? '已配置' : '未配置凭据'} · {src.confirmed ? '允许定时采集' : '仅手动试读'}
-            </small>
-          )}
-          <small>
-            上次成功 {formatTime(src.lastSuccess)} · 新增 {src.added ?? 0} 条
-          </small>
-          <small>下次采集 {src.enabled ? formatTime(src.nextRun) : '已停用'}</small>
-          <ErrorNote error={src.error} />
-          {src.gap && <Alert type="warning" message={src.gap} />}
-          <div className={s.row}>
-            <Button
-              disabled={busy}
-              size="small"
-              icon={<RefreshCw size={13} />}
-              onClick={() =>
-                run(async () => {
-                  const result = await api.refresh(src.id)
-                  message.success('新增 ' + result.added + ' 条消息')
-                  useReader.setState({ sources: await api.sources() })
-                })
-              }
-            >
-              刷新
-            </Button>
-            <Button size="small" onClick={() => setEdit(src)}>
-              编辑
-            </Button>
-            <Popconfirm
-              title="删除此来源并保留历史消息？"
-              onConfirm={() =>
-                run(async () => {
-                  useReader.setState({ sources: await api.removeSource(src.id, config.revision) })
-                })
-              }
-            >
-              <Button danger size="small">
-                删除
-              </Button>
-            </Popconfirm>
-          </div>
-        </section>
-      ))}
-    </div>
+      <div className={s.stack} style={edit ? { display: 'none' } : undefined}>
+        <div className={s.row}>
+          <h3>消息源</h3>
+          <div className={s.grow} />
+          <Button type="primary" icon={<Plus size={16} />} onClick={() => setEdit('new')}>
+            添加来源
+          </Button>
+        </div>
+        <ErrorNote error={config.error || error} />
+        {ths.length > 0 && <HithinkSettings config={config} />}
+        <small>关闭网页后，本地后台会继续采集已启用的来源。删除来源会保留历史消息。</small>
+        {config.items
+          .filter((item) => item.type !== 'hithink')
+          .map((src) => (
+            <section className={s.box} key={src.id}>
+              <div className={s.row}>
+                <b>{src.name}</b>
+                <small>
+                  {sourceTypes[src.type]} · {src.interval} 分钟
+                </small>
+                <div className={s.grow} />
+                <Switch
+                  aria-label={'启停 ' + src.name}
+                  disabled={busy}
+                  checked={src.enabled}
+                  onChange={(enabled) =>
+                    run(async () => {
+                      useReader.setState({
+                        sources: await api.saveSource({ ...sourceConfig(src), enabled }, config.revision),
+                      })
+                    })
+                  }
+                />
+              </div>
+              <small>
+                上次成功 {formatTime(src.lastSuccess)} · 新增 {src.added ?? 0} 条
+              </small>
+              <small>下次采集 {src.enabled ? formatTime(src.nextRun) : '已停用'}</small>
+              <ErrorNote error={src.error} />
+              {src.gap && <Alert type="warning" message={src.gap} />}
+              <div className={s.row}>
+                <Button
+                  disabled={busy}
+                  size="small"
+                  icon={<RefreshCw size={13} />}
+                  onClick={() =>
+                    run(async () => {
+                      const result = await api.refresh(src.id)
+                      message.success('新增 ' + result.added + ' 条消息')
+                      useReader.setState({ sources: await api.sources() })
+                    })
+                  }
+                >
+                  刷新
+                </Button>
+                <Button size="small" onClick={() => setEdit(src)}>
+                  编辑
+                </Button>
+                <Popconfirm
+                  title="删除此来源并保留历史消息？"
+                  onConfirm={() =>
+                    run(async () => {
+                      useReader.setState({
+                        sources: await api.removeSource(src.id, config.revision),
+                      })
+                    })
+                  }
+                >
+                  <Button danger size="small">
+                    删除
+                  </Button>
+                </Popconfirm>
+              </div>
+            </section>
+          ))}
+      </div>
+    </>
   )
 }
 

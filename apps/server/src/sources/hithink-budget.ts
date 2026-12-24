@@ -25,8 +25,9 @@ export class HithinkBudget {
       daily: used >= this.limit || blocked === -1,
     }
   }
-  run<T>(call: () => Promise<T>): Promise<T> {
+  run<T>(call: () => Promise<T>, beforeCharge?: () => void): Promise<T> {
     const task = this.queue.then(async () => {
+      beforeCharge?.()
       const { blockedUntil, daily } = this.status()
       if (blockedUntil)
         throw new SourceError(
@@ -35,7 +36,10 @@ export class HithinkBudget {
         )
       const last = Number(this.db.prepare('SELECT max(last) AS last FROM hithink_usage').get()?.last ?? 0)
       const gap = last + 1100 - Date.now()
-      if (gap > 0) await new Promise((resolve) => setTimeout(resolve, gap))
+      if (gap > 0) {
+        await new Promise((resolve) => setTimeout(resolve, gap))
+        beforeCharge?.()
+      }
       const now = Date.now()
       this.db
         .prepare(
